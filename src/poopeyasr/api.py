@@ -2,6 +2,7 @@
 import os, shutil, subprocess
 import numpy as np
 from .infer import FILES, SR, Model
+from .subtitles import words
 
 REPO = "paxalabs/paxa-poopeyasr-50m"
 MAX_S = 30.0        # the longest clip the model was trained and tested on
@@ -70,12 +71,14 @@ class Recognizer:
         self.model = model
 
     def transcribe(self, audio, stream=False):
-        """A file path or 16 kHz mono float samples -> {"text", "syllables": [{"start", "end", "text"}]} with times
-        in seconds. Recordings longer than 30 s are cut at pauses and read piece by piece; stream=True reads the
-        audio as a live stream would instead."""
+        """A file path or 16 kHz mono float samples -> {"text", "words", "syllables"}, each word and syllable
+        {"start", "end", "text"} with times in seconds. Recordings longer than 30 s are cut at pauses and read piece
+        by piece; stream=True reads the audio as a live stream would instead."""
         wav = read_audio(audio) if isinstance(audio, (str, os.PathLike)) else np.asarray(audio, np.float32)
-        if stream:
-            return self.model.transcribe(wav, stream=True)
+        r = self.model.transcribe(wav, stream=True) if stream else self._pieces(wav)
+        return {"text": r["text"], "words": words(r), "syllables": r["syllables"]}
+
+    def _pieces(self, wav):
         cuts = cut_points(wav)
         texts, syl = [], []
         for a, b in zip(cuts, cuts[1:]):

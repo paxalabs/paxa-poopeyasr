@@ -2,7 +2,7 @@ import hashlib, json, os, pathlib, subprocess, sys
 import numpy as np
 import pytest
 import poopeyasr
-from poopeyasr import SR, cut_points, to_srt, to_vtt
+from poopeyasr import SR, cut_points, to_srt, to_vtt, words
 
 HERE = pathlib.Path(__file__).resolve().parent
 # the inference code is the file released beside the weights, byte for byte
@@ -85,6 +85,21 @@ def test_subtitles_never_split_a_word():
                 rest = rest[len(w):]
 
 
+def test_word_times():
+    r = _timed([("สวัส", .25), ("ดี", .25), ("ครับ", .25), ("ทุก", .25), ("คน", .25),
+                ("วัน", 1.0), ("นี้", .25)])                                  # a pause before "วันนี้"
+    assert words(r) == [{"start": 0.0, "end": 0.5, "text": "สวัสดี"}, {"start": 0.5, "end": 0.75, "text": "ครับ"},
+                        {"start": 0.75, "end": 1.25, "text": "ทุกคน"}, {"start": 1.9, "end": 2.5, "text": "วันนี้"}]
+    r = _timed([("ผม", .2), ("ใช้ ", .2), ("ma", .2), ("chine ", .2), ("lear", .2), ("ning", .2), (" ทำ", .2),
+                ("งาน", .2), ("ค่า", .2), ("p", .2), ("h", .2)])
+    assert [(w["text"], w["start"], w["end"]) for w in words(r)] == [
+        ("ผม", 0.0, 0.2), ("ใช้", 0.2, 0.4), ("machine", 0.4, 0.8), ("learning", 0.8, 1.2), ("ทำงาน", 1.2, 1.6),
+        ("ค่า", 1.6, 1.8), ("ph", 1.8, 2.2)]
+    r = _timed([("สวัสดีค", .3), ("รับ", .2), ("ทุก", .2), ("คน", .2)])          # two words share a syllable
+    assert [w["text"] for w in words(r)] == ["สวัสดีครับ", "ทุกคน"]
+    assert words({"syllables": []}) == []
+
+
 def test_bad_weights_name():
     with pytest.raises(ValueError):
         poopeyasr.load("unused", weights="fp16")
@@ -97,7 +112,8 @@ def test_model_end_to_end(tmp_path):
     rng = np.random.default_rng(1)
     short = rng.normal(0, 0.05, 5 * SR).astype(np.float32)
     r = m.transcribe(short)
-    assert r == m.model.transcribe(short)                   # a clip under 30 s is read exactly as infer.py reads it
+    assert {"text": r["text"], "syllables": r["syllables"]} == m.model.transcribe(short)   # as infer.py reads it
+    assert r["words"] == words(r)
     long = rng.normal(0, 0.05, 70 * SR).astype(np.float32)
     long[int(25 * SR):int(25.5 * SR)] = 0
     long[int(50 * SR):int(50.5 * SR)] = 0

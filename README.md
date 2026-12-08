@@ -6,7 +6,7 @@
 
 <p align="center">
   Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters.<br>
-  Fast on a CPU, with a timestamp for every syllable, live streaming and subtitles.
+  Fast on a CPU, with a timestamp for every word and syllable, live streaming and subtitles.
 </p>
 
 <p align="center">
@@ -38,15 +38,18 @@ import poopeyasr
 model = poopeyasr.load()                    # or load(weights="int8"): same accuracy, 57 MB download
 result = model.transcribe("clip.wav")
 print(result["text"])
-print(result["syllables"][:3])              # [{"start": 0.12, "end": 0.3, "text": "..."}, ...]
+print(result["words"][:3])                  # [{"start": 0.12, "end": 0.5, "text": "สวัสดี"}, ...]
 ```
+
+Every word and every syllable (`result["syllables"]`) has a start and end time in seconds. Thai words come from
+[PyThaiNLP](https://github.com/PyThaiNLP/pythainlp); two words that share a syllable come as one.
 
 From the command line:
 
 ```bash
 poopeyasr clip.wav                          # prints the text
 poopeyasr video.mp4 --srt                   # writes video.srt (Thai subtitles)
-poopeyasr clip.wav --json                   # text and syllable times
+poopeyasr clip.wav --json                   # text, word and syllable times
 ```
 
 Recordings longer than 30 seconds are cut at pauses and read piece by piece.
@@ -57,7 +60,8 @@ Recordings longer than 30 seconds are cut at pauses and read piece by piece.
 stream = model.stream()
 for piece in audio_pieces:                  # 16 kHz mono float32, any piece size
     print(stream.feed(piece)["text"])       # text is final 640 to 1,280 ms after it is spoken
-print(stream.finish()["text"])
+result = stream.finish()
+print(result["text"], poopeyasr.words(result))
 ```
 
 [`examples/microphone.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).
@@ -88,7 +92,7 @@ The code is Apache 2.0. The weights, on Hugging Face, are CC BY-SA 4.0.
 
 Paxa PoopeyASR เป็นโมเดลแปลงเสียงพูดเป็นข้อความ (ASR / Speech-to-Text) แบบโอเพนซอร์สสำหรับภาษาไทยและภาษาอังกฤษ
 ขนาด 50.5 ล้านพารามิเตอร์ จาก [Paxa Labs](https://paxalabs.com) ถอดเสียงภาษาไทย ภาษาอังกฤษ ภาษาไทยที่มีคำอังกฤษปน
-และภาษาอีสาน พร้อมเวลาของทุกพยางค์ ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
+และภาษาอีสาน พร้อมเวลาของทุกคำและทุกพยางค์ ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
 
 ```bash
 pip install paxa-poopeyasr

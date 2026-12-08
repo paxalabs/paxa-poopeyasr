@@ -8,7 +8,7 @@ def main(argv=None):
     out = p.add_mutually_exclusive_group()
     out.add_argument("--srt", action="store_true", help="write subtitles to FILE.srt beside each file")
     out.add_argument("--vtt", action="store_true", help="write subtitles to FILE.vtt beside each file")
-    out.add_argument("--json", action="store_true", help="print the text and each syllable's start and end")
+    out.add_argument("--json", action="store_true", help="print the text and each word's and syllable's start and end")
     p.add_argument("--stream", action="store_true", help="read the audio as a live stream would")
     p.add_argument("--weights", default="fp32", choices=["fp32", "bf16", "int8"])
     p.add_argument("--model", default=None, help="a Hugging Face repo id or a local folder")
