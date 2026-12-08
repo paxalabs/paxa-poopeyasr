@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paxa-poopeyasr"
+version = "0.1.0"
+description = "Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters: fast on a CPU, with syllable timestamps, live streaming and subtitles."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.9"
+authors = [{ name = "Paxa Labs" }]
+keywords = ["thai", "asr", "speech-recognition", "speech-to-text", "stt", "thai-asr", "subtitles", "streaming", "code-switching", "isan"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Natural Language :: Thai",
+  "Natural Language :: English",
+  "Topic :: Multimedia :: Sound/Audio :: Speech",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["torch>=2.0", "numpy", "safetensors", "huggingface_hub>=0.34", "soundfile", "scipy"]
+
+[project.optional-dependencies]
+mic = ["sounddevice"]
+test = ["pytest"]
+
+[project.scripts]
+poopeyasr = "poopeyasr.cli:main"
+
+[project.urls]
+Model = "https://huggingface.co/paxalabs/paxa-poopeyasr-50m"
+Paper = "https://arxiv.org/abs/2612.05198"
+Homepage = "https://paxalabs.com/asr"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/poopeyasr"]

@@ -1,0 +1,100 @@
+<p align="center">
+  <a href="https://paxalabs.com"><img src="https://cdn-uploads.huggingface.co/production/uploads/noauth/8ewXdME3Gddy0ZMHWzEJ0.png" alt="Paxa Labs" width="190"></a>
+</p>
+
+<h1 align="center">Paxa PoopeyASR</h1>
+
+<p align="center">
+  Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters.<br>
+  Fast on a CPU, with a timestamp for every syllable, live streaming and subtitles.
+</p>
+
+<p align="center">
+  <a href="https://huggingface.co/paxalabs/paxa-poopeyasr-50m"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Model-paxa--poopeyasr--50m-yellow" alt="Model on Hugging Face"></a>
+  <a href="https://arxiv.org/abs/2612.05198"><img src="https://img.shields.io/badge/arXiv-2612.05198-b31b1b" alt="arXiv"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-blue" alt="Code licence"></a>
+</p>
+
+<p align="center"><a href="#ภาษาไทย">ภาษาไทย</a></p>
+
+It transcribes Thai, English, and Thai with English words in it, including Isan. On the
+[Thai ASR Leaderboard](https://thai-asr-leaderboard.visai.ai/) of 1 December 2026 it had the lowest weighted
+character error rate of the open models (13.33%), at 161 times real time on 8 CPU threads.
+
+## Install
+
+```bash
+pip install git+https://github.com/paxalabs/paxa-poopeyasr
+```
+
+The weights are on [Hugging Face](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) behind a short form: accept
+the terms there, then run `hf auth login`. Reading M4A or video files needs [ffmpeg](https://ffmpeg.org).
+
+## Use
+
+```python
+import poopeyasr
+
+model = poopeyasr.load()                    # or load(weights="int8"): same accuracy, 57 MB download
+result = model.transcribe("clip.wav")
+print(result["text"])
+print(result["syllables"][:3])              # [{"start": 0.12, "end": 0.3, "text": "..."}, ...]
+```
+
+From the command line:
+
+```bash
+poopeyasr clip.wav                          # prints the text
+poopeyasr video.mp4 --srt                   # writes video.srt (Thai subtitles)
+poopeyasr clip.wav --json                   # text and syllable times
+```
+
+Recordings longer than 30 seconds are cut at pauses and read piece by piece.
+
+## Live streaming
+
+```python
+stream = model.stream()
+for piece in audio_pieces:                  # 16 kHz mono float32, any piece size
+    print(stream.feed(piece)["text"])       # text is final 640 to 1,280 ms after it is spoken
+print(stream.finish()["text"])
+```
+
+[`examples/microphone.py`](examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).
+
+## License
+
+The code is Apache 2.0. The weights, on Hugging Face, are CC BY-SA 4.0.
+
+- **Using it:** please credit **"Paxa PoopeyASR by Paxa Labs"** with a link to the [model page](https://huggingface.co/paxalabs/paxa-poopeyasr-50m).
+- **Sharing it or a model made from it** (fine-tuned, distilled, quantized, merged, converted): you must credit it
+  the same way, state your changes, and keep CC BY-SA 4.0.
+
+## Citation
+
+```bibtex
+@misc{nathong2026poopeyasr,
+  title         = {Paxa PoopeyASR: A Syllable-Rate Speech Recognizer for Thai and English},
+  author        = {Nathong, Pakorn and Jirabovonvisut, Phatrasek and Chaksangchaichot, Chompakorn},
+  year          = {2026},
+  eprint        = {2612.05198},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL},
+  url           = {https://arxiv.org/abs/2612.05198}
+}
+```
+
+## ภาษาไทย
+
+Paxa PoopeyASR เป็นโมเดลแปลงเสียงพูดเป็นข้อความ (ASR / Speech-to-Text) แบบโอเพนซอร์สสำหรับภาษาไทยและภาษาอังกฤษ
+ขนาด 50.5 ล้านพารามิเตอร์ จาก [Paxa Labs](https://paxalabs.com) ถอดเสียงภาษาไทย ภาษาอังกฤษ ภาษาไทยที่มีคำอังกฤษปน
+และภาษาอีสาน พร้อมเวลาของทุกพยางค์ ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
+
+```bash
+pip install git+https://github.com/paxalabs/paxa-poopeyasr
+poopeyasr video.mp4 --srt                   # ทำซับไตเติลภาษาไทย
+```
+
+ใช้ได้ทั้งส่วนตัวและเชิงพาณิชย์ โปรดให้เครดิต **"Paxa PoopeyASR by Paxa Labs"** พร้อมลิงก์ไปยัง
+[หน้าโมเดล](https://huggingface.co/paxalabs/paxa-poopeyasr-50m)
+อ่านเพิ่มเติมเกี่ยวกับระบบรู้จำเสียงพูดภาษาไทยได้ที่ [paxalabs.com/asr](https://paxalabs.com/asr)

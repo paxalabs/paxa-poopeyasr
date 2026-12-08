@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use Paxa PoopeyASR, please cite the technical report."
+title: "Paxa PoopeyASR"
+authors:
+  - family-names: Nathong
+    given-names: Pakorn
+  - family-names: Jirabovonvisut
+    given-names: Phatrasek
+  - family-names: Chaksangchaichot
+    given-names: Chompakorn
+repository-code: "https://github.com/paxalabs/paxa-poopeyasr"
+url: "https://huggingface.co/paxalabs/paxa-poopeyasr-50m"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "Paxa PoopeyASR: A Syllable-Rate Speech Recognizer for Thai and English"
+  authors:
+    - family-names: Nathong
+      given-names: Pakorn
+    - family-names: Jirabovonvisut
+      given-names: Phatrasek
+    - family-names: Chaksangchaichot
+      given-names: Chompakorn
+  journal: "arXiv preprint arXiv:2612.05198"
+  year: 2026
+  doi: "10.48550/arXiv.2612.05198"
+  url: "https://arxiv.org/abs/2612.05198"
