@@ -30,9 +30,9 @@ def test_cuts_land_in_pauses_and_respect_the_limit():
 
 def test_subtitles():
     syl = [{"start": 0.0, "end": 0.3, "text": "สวัส"}, {"start": 0.3, "end": 0.6, "text": "ดี"},
-           {"start": 2.0, "end": 2.4, "text": "ครับ"}]
+           {"start": 2.6, "end": 3.0, "text": "ครับ"}]
     srt = to_srt({"syllables": syl})
-    assert srt == "1\n00:00:00,000 --> 00:00:00,600\nสวัสดี\n\n2\n00:00:02,000 --> 00:00:02,400\nครับ\n\n"
+    assert srt == "1\n00:00:00,000 --> 00:00:00,600\nสวัสดี\n\n2\n00:00:02,600 --> 00:00:03,000\nครับ\n\n"
     assert to_vtt({"syllables": syl}).startswith("WEBVTT\n\n00:00:00.000 --> 00:00:00.600\nสวัสดี")
     long = [{"start": i * 0.2, "end": i * 0.2 + 0.2, "text": "กา"} for i in range(100)]
     assert all(b - a <= 6.0 + 1e-9 for a, b, _ in poopeyasr.subtitles.cues({"syllables": long}))
@@ -42,10 +42,32 @@ def _run(texts, d=0.2):
     return {"syllables": [{"start": i * d, "end": (i + 1) * d, "text": t} for i, t in enumerate(texts)]}
 
 
-def test_subtitles_break_at_a_pause_inside_a_span():
-    syl = [{"start": 0.0, "end": 0.3, "text": "สวัส"}, {"start": 0.3, "end": 0.6, "text": "ดี"},
-           {"start": 0.6, "end": 1.6, "text": "ครับ"}]                  # 0.65 s of silence before "ครับ"
-    assert poopeyasr.subtitles.cues({"syllables": syl}) == [(0.0, 0.6, "สวัสดี"), (1.25, 1.6, "ครับ")]
+def _timed(spec):
+    """[(text, duration)] laid end to end, as the model's spans are"""
+    out, t = [], 0.0
+    for text, d in spec:
+        out.append({"start": round(t, 2), "end": round(t + d, 2), "text": text}); t += d
+    return {"syllables": out}
+
+
+def test_subtitles_break_at_a_long_pause_between_words():
+    r = _timed([("สวัส", .25), ("ดี", .25), ("ครับ", .25), ("ทุก", .25), ("คน", .25),
+                ("วัน", 1.0), ("นี้", .25), ("อา", .25), ("กาศ", .25), ("ดี", .25)])   # 0.65 s of silence in "วัน"
+    assert poopeyasr.subtitles.cues(r) == [(0.0, 1.25, "สวัสดีครับทุกคน"), (1.9, 3.25, "วันนี้อากาศดี")]
+
+
+def test_subtitles_keep_a_word_whole_across_a_pause_and_ignore_short_pauses():
+    r = _timed([("เรียก", .25), ("ว่า", .25), ("เ", .1), ("ปลือก", 1.4)])            # a pause inside "เปลือก"
+    assert [c[2] for c in poopeyasr.subtitles.cues(r)] == ["เรียกว่าเปลือก"]
+    r = _timed([("เฉพาะ", .3), ("การ", .3), ("กลาย", .3), ("พันธุ์", .3), ("ใน", .55), ("เซลล์", .3)])
+    assert [c[2] for c in poopeyasr.subtitles.cues(r)] == ["เฉพาะการกลายพันธุ์ในเซลล์"]
+
+
+def test_subtitles_join_a_cue_too_short_to_read():
+    r = _timed([("ใช้", .25), ("น้ำ", .25), ("กะ", .25), ("หล่ำ", .25), ("ปี", .25), ("แดง", 1.1),
+                ("เมื่อ", 1.6), ("พิ", .25), ("จา", .25), ("รณา", .25)])
+    cs = [c[2] for c in poopeyasr.subtitles.cues(r)]
+    assert cs == ["ใช้น้ำกะหล่ำปีแดง", "เมื่อพิจารณา"], cs
 
 
 def test_subtitles_never_split_a_word():

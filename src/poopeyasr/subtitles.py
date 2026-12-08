@@ -1,11 +1,14 @@
 """Subtitles (SRT and WebVTT) from the syllable times of a transcript.
 
 A syllable's span runs from the end of the one before it, so a pause shows as a gap between syllables or as a span
-far longer than a spoken syllable. Cues break at pauses first; a cue that grows too long breaks at its longest
-pause, and only between words (Thai words from PyThaiNLP), never inside one."""
+far longer than a spoken syllable. Cues break only between words (Thai words from PyThaiNLP), never inside one: at a
+long pause, or, when a cue grows too long, at its longest pause. A cue too short to read joins its nearer neighbour."""
 import unicodedata
 
 SYL_S = 0.35        # longer than nearly every spoken syllable: a longer span holds a pause
+TRIM_S = 0.3        # a cue shows from the speech when its first span holds a pause this long
+MIN_S = 0.8         # a cue shorter than this joins a neighbour less than JOIN_S away
+JOIN_S = 1.5
 
 
 def _width(text):
@@ -23,7 +26,7 @@ def _word_ends(text):
     return ends
 
 
-def cues(result, max_chars=40, max_s=6.0, pause_s=0.3):
+def cues(result, max_chars=40, max_s=6.0, pause_s=0.6):
     """{"syllables": [...]} -> [(start, end, text)]: a new cue after a pause of pause_s or more, and before a cue
     would pass max_chars on screen or last longer than max_s"""
     syl = [s for s in result["syllables"] if s["text"]]
@@ -44,7 +47,7 @@ def cues(result, max_chars=40, max_s=6.0, pause_s=0.3):
 
     spans, first = [], 0
     for i in range(1, len(syl)):
-        if pause(i) >= pause_s:
+        if pause(i) >= pause_s and between_words(i):
             spans.append((first, i)); first = i
         elif syl[i]["end"] - syl[first]["start"] > max_s or _width(text[off[first]:off[i + 1]]) > max_chars:
             ok = [j for j in range(first + 1, i + 1) if between_words(j)]
@@ -56,8 +59,19 @@ def cues(result, max_chars=40, max_s=6.0, pause_s=0.3):
     spans.append((first, len(syl)))
 
     def shown(s):                                       # a cue shows from the speech, not from the pause before it
-        return s["end"] - SYL_S if s["end"] - s["start"] - SYL_S >= pause_s else s["start"]
+        return s["end"] - SYL_S if s["end"] - s["start"] - SYL_S >= TRIM_S else s["start"]
 
+    k = 0                                               # a cue too short to read joins its nearer neighbour
+    while k < len(spans) and len(spans) > 1:
+        a, b = spans[k]
+        before = pause(a) if k else float("inf")
+        after = pause(spans[k + 1][0]) if k + 1 < len(spans) else float("inf")
+        if syl[b - 1]["end"] - shown(syl[a]) >= MIN_S or min(before, after) >= JOIN_S:
+            k += 1
+        elif before <= after:
+            spans[k - 1] = (spans[k - 1][0], b); del spans[k]; k -= 1
+        else:
+            spans[k + 1] = (a, spans[k + 1][1]); del spans[k]
     return [(shown(syl[a]), syl[b - 1]["end"], text[off[a]:off[b]].strip()) for a, b in spans]
 
 
