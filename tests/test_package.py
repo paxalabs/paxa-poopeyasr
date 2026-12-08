@@ -38,6 +38,31 @@ def test_subtitles():
     assert all(b - a <= 6.0 + 1e-9 for a, b, _ in poopeyasr.subtitles.cues({"syllables": long}))
 
 
+def _run(texts, d=0.2):
+    return {"syllables": [{"start": i * d, "end": (i + 1) * d, "text": t} for i, t in enumerate(texts)]}
+
+
+def test_subtitles_break_at_a_pause_inside_a_span():
+    syl = [{"start": 0.0, "end": 0.3, "text": "สวัส"}, {"start": 0.3, "end": 0.6, "text": "ดี"},
+           {"start": 0.6, "end": 1.6, "text": "ครับ"}]                  # 0.65 s of silence before "ครับ"
+    assert poopeyasr.subtitles.cues({"syllables": syl}) == [(0.0, 0.6, "สวัสดี"), (1.25, 1.6, "ครับ")]
+
+
+def test_subtitles_never_split_a_word():
+    texts = ["ผู้", "เชี่ยว", "ชาญ", "ด้าน", "โรค", "ภัย", "ประ", "จำ", "สห", "ประ", "ชา", "ชาติ", "แถลง", "ว่า",
+             "ค่า", "p", "h", "ของ", "สาร", "เคมี"]
+    words = ["ผู้เชี่ยวชาญ", "ด้าน", "โรค", "ภัย", "ประจำ", "สหประชาชาติ", "แถลง", "ว่า", "ค่า", "ph", "ของ", "สาร", "เคมี"]
+    for limit in (8, 12, 16, 20):
+        cs = [t for _, _, t in poopeyasr.subtitles.cues(_run(texts), max_chars=limit)]
+        assert "".join(cs) == "".join(words)
+        for c in cs:                                                    # every cue is whole words
+            rest = c
+            while rest:
+                w = next((w for w in words if rest.startswith(w)), None)
+                assert w, (limit, cs)
+                rest = rest[len(w):]
+
+
 def test_bad_weights_name():
     with pytest.raises(ValueError):
         poopeyasr.load("unused", weights="fp16")

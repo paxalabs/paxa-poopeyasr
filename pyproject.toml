@@ -19,7 +19,7 @@ classifiers = [
   "Topic :: Multimedia :: Sound/Audio :: Speech",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-dependencies = ["torch>=2.0", "numpy", "safetensors", "huggingface_hub>=0.34", "soundfile", "scipy"]
+dependencies = ["torch>=2.0", "numpy", "safetensors", "huggingface_hub>=0.34", "soundfile", "scipy", "pythainlp>=5.0"]
 
 [project.optional-dependencies]
 mic = ["sounddevice"]

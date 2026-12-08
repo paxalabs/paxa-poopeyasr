@@ -1,5 +1,11 @@
-"""Subtitles (SRT and WebVTT) from the syllable times of a transcript."""
+"""Subtitles (SRT and WebVTT) from the syllable times of a transcript.
+
+A syllable's span runs from the end of the one before it, so a pause shows as a gap between syllables or as a span
+far longer than a spoken syllable. Cues break at pauses first; a cue that grows too long breaks at its longest
+pause, and only between words (Thai words from PyThaiNLP), never inside one."""
 import unicodedata
+
+SYL_S = 0.35        # longer than nearly every spoken syllable: a longer span holds a pause
 
 
 def _width(text):
@@ -7,18 +13,52 @@ def _width(text):
     return sum(not unicodedata.combining(c) and unicodedata.category(c) != "Mn" for c in text)
 
 
-def cues(result, max_chars=40, max_s=6.0, gap_s=0.5):
-    """{"syllables": [...]} -> [(start, end, text)]: a new cue at a pause longer than gap_s, or when a cue would
-    pass max_chars on screen or last longer than max_s"""
-    out, cur = [], []
-    for s in result["syllables"]:
-        if cur and (s["start"] - cur[-1]["end"] > gap_s or s["end"] - cur[0]["start"] > max_s
-                    or _width("".join(c["text"] for c in cur) + s["text"]) > max_chars):
-            out.append(cur); cur = []
-        cur.append(s)
-    if cur:
-        out.append(cur)
-    return [(c[0]["start"], c[-1]["end"], "".join(x["text"] for x in c).strip()) for c in out]
+def _word_ends(text):
+    """character offsets where a word ends"""
+    from pythainlp.tokenize import word_tokenize
+    ends, n = set(), 0
+    for w in word_tokenize(text, engine="newmm", keep_whitespace=True):
+        n += len(w)
+        ends.add(n)
+    return ends
+
+
+def cues(result, max_chars=40, max_s=6.0, pause_s=0.3):
+    """{"syllables": [...]} -> [(start, end, text)]: a new cue after a pause of pause_s or more, and before a cue
+    would pass max_chars on screen or last longer than max_s"""
+    syl = [s for s in result["syllables"] if s["text"]]
+    if not syl:
+        return []
+    off = [0]
+    for s in syl:
+        off.append(off[-1] + len(s["text"]))
+    text = "".join(s["text"] for s in syl)
+    words = _word_ends(text)
+
+    def pause(i):                                       # the silence before syllable i
+        return max(0.0, syl[i]["start"] - syl[i - 1]["end"]) + max(0.0, syl[i]["end"] - syl[i]["start"] - SYL_S)
+
+    def between_words(i):                               # a cue may start at syllable i
+        a, b = syl[i - 1]["text"][-1:], syl[i]["text"][:1]
+        return off[i] in words and not (a.isascii() and a.isalnum() and b.isascii() and b.isalnum())
+
+    spans, first = [], 0
+    for i in range(1, len(syl)):
+        if pause(i) >= pause_s:
+            spans.append((first, i)); first = i
+        elif syl[i]["end"] - syl[first]["start"] > max_s or _width(text[off[first]:off[i + 1]]) > max_chars:
+            ok = [j for j in range(first + 1, i + 1) if between_words(j)]
+            if not ok:                                  # one word longer than a cue: it runs long rather than split
+                continue
+            late = [j for j in ok if _width(text[off[first]:off[j]]) >= max_chars // 3] or ok
+            j = max(late, key=lambda j: (pause(j), j))
+            spans.append((first, j)); first = j
+    spans.append((first, len(syl)))
+
+    def shown(s):                                       # a cue shows from the speech, not from the pause before it
+        return s["end"] - SYL_S if s["end"] - s["start"] - SYL_S >= pause_s else s["start"]
+
+    return [(shown(syl[a]), syl[b - 1]["end"], text[off[a]:off[b]].strip()) for a, b in spans]
 
 
 def _stamp(t, sep):
