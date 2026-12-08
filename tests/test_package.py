@@ -121,6 +121,13 @@ def test_the_last_word_ends_with_the_speech():
     assert api.speech_end(loud, 0.8, 1.2) == 1.2                                # speech to the end: unchanged
     syl = [{"start": 0.0, "end": 0.8, "text": "สวัส"}, {"start": 0.8, "end": 2.7, "text": "ดี"}]
     assert api._end_at_speech(syl, wav)[-1]["end"] == end
+    # a quiet last word (-47 dB) after louder speech, room noise wavering -70 to -86 dB, then digital zero padding
+    db = lambda x: 10 ** (x / 20)
+    t = np.arange(int(8 * SR)) / SR
+    wav = rng.normal(0, 1, len(t)) * db(rng.uniform(-86, -70, len(t) // 320 + 1).repeat(320)[:len(t)])
+    wav += rng.normal(0, 1, len(t)) * (db(-30) * (t < 5) + db(-47) * ((t >= 5.5) & (t < 5.9)))
+    wav[t >= 7.5] = 0
+    assert 5.9 <= api.speech_end(wav.astype(np.float32), 5.5, 8.0) <= 6.05
 
 
 def test_bad_weights_name():

@@ -65,8 +65,10 @@ def cut_points(wav, max_s=MAX_S, min_s=MIN_S, win_s=0.1):
 
 
 def speech_end(wav, start, end, win_s=0.02, hold_s=0.1):
-    """the time (seconds) speech stops in wav between start and end: hold_s after the last win_s window that is 6 dB
-    above the recording's quiet (its 10th percentile over the 30 s before end) and within 40 dB of the loudest one"""
+    """the time (seconds) speech stops in wav between start and end: hold_s after the last win_s window louder than
+    halfway (in dB) between the recording's quiet and the loudest window from start to end. The quiet is the 10th
+    percentile of the 30 s before end, digital silence left out; the bar is at least 6 dB above it and at most 40 dB
+    under the loudest."""
     hop = int(SR * win_s)
 
     def level(a, b):
@@ -77,8 +79,10 @@ def speech_end(wav, start, end, win_s=0.02, hold_s=0.1):
     if len(e) < 2 or not e.max():
         return end
     top = float(e.max())
-    over = max(top * 0.01, 2 * float(np.percentile(level(end - 30, end), 10)))
-    loud = np.nonzero(e >= over)[0]
+    ctx = level(end - 30, end)
+    ctx = ctx[ctx > 1e-6]                               # digital silence (padding) is not the room's quiet
+    quiet = float(np.percentile(ctx, 10)) if len(ctx) else 0.0
+    loud = np.nonzero(e >= max(top * 0.01, 2 * quiet, np.sqrt(top * quiet)))[0]
     if not len(loud):                                   # nothing stands out from the quiet: leave the end as it is
         return end
     return min(end, round(start + (int(loud[-1]) + 1) * win_s + hold_s, 2))
