@@ -32,6 +32,7 @@ poopeyasr = "poopeyasr.cli:main"
 Model = "https://huggingface.co/paxalabs/paxa-poopeyasr-50m"
 Paper = "https://arxiv.org/abs/2612.05198"
 Homepage = "https://paxalabs.com/asr"
+Repository = "https://github.com/paxalabs/paxa-poopeyasr"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/poopeyasr"]
