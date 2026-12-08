@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://huggingface.co/paxalabs/paxa-poopeyasr-50m"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Model-paxa--poopeyasr--50m-yellow" alt="Model on Hugging Face"></a>
   <a href="https://arxiv.org/abs/2612.05198"><img src="https://img.shields.io/badge/arXiv-2612.05198-b31b1b" alt="arXiv"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-blue" alt="Code licence"></a>
+  <a href="https://github.com/paxalabs/paxa-poopeyasr/blob/main/LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-blue" alt="Code licence"></a>
 </p>
 
 <p align="center"><a href="#ภาษาไทย">ภาษาไทย</a></p>
@@ -24,7 +24,7 @@ character error rate of the open models (13.33%), at 161 times real time on 8 CP
 ## Install
 
 ```bash
-pip install git+https://github.com/paxalabs/paxa-poopeyasr
+pip install paxa-poopeyasr
 ```
 
 The weights are on [Hugging Face](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) behind a short form: accept
@@ -60,7 +60,7 @@ for piece in audio_pieces:                  # 16 kHz mono float32, any piece siz
 print(stream.finish()["text"])
 ```
 
-[`examples/microphone.py`](examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).
+[`examples/microphone.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).
 
 ## License
 
@@ -91,7 +91,7 @@ Paxa PoopeyASR เป็นโมเดลแปลงเสียงพูด�
 และภาษาอีสาน พร้อมเวลาของทุกพยางค์ ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
 
 ```bash
-pip install git+https://github.com/paxalabs/paxa-poopeyasr
+pip install paxa-poopeyasr
 poopeyasr video.mp4 --srt                   # ทำซับไตเติลภาษาไทย
 ```
 
