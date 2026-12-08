@@ -2,7 +2,7 @@ import hashlib, json, os, pathlib, subprocess, sys
 import numpy as np
 import pytest
 import poopeyasr
-from poopeyasr import SR, cut_points, to_srt, to_vtt, words
+from poopeyasr import SR, api, cut_points, to_srt, to_vtt, words
 
 HERE = pathlib.Path(__file__).resolve().parent
 # the inference code is the file released beside the weights, byte for byte
@@ -100,6 +100,29 @@ def test_word_times():
     assert words({"syllables": []}) == []
 
 
+def test_a_vowel_written_first_goes_with_its_word():
+    r = _timed([("เรียก", .25), ("ว่าเ", .25), ("ปลือก", .3)])                 # the model writes เ before its consonant
+    assert words(r) == [{"start": 0.0, "end": 0.25, "text": "เรียก"}, {"start": 0.25, "end": 0.5, "text": "ว่า"},
+                        {"start": 0.5, "end": 0.8, "text": "เปลือก"}]
+    r = _timed([("ว่า", .25), ("เ", .1), ("ปลือก", .3)])                       # or alone
+    assert poopeyasr.subtitles.tidy(r["syllables"]) == [{"start": 0.0, "end": 0.25, "text": "ว่า"},
+                                                        {"start": 0.25, "end": 0.65, "text": "เปลือก"}]
+
+
+def test_the_last_word_ends_with_the_speech():
+    rng = np.random.default_rng(2)
+    t = np.arange(int(1.2 * SR)) / SR
+    speech = (0.3 * np.sin(2 * np.pi * 180 * t) * np.sin(np.pi * t / 1.2)).astype(np.float32)
+    wav = np.concatenate([speech, np.zeros(int(1.5 * SR), np.float32)])
+    wav += rng.normal(0, 0.003, len(wav)).astype(np.float32)                    # noise 40 dB under the speech
+    end = api.speech_end(wav, 0.8, 2.7)
+    assert 1.1 <= end <= 1.35, end
+    loud = (0.3 * np.sin(2 * np.pi * 180 * t)).astype(np.float32) + wav[:len(t)] - speech
+    assert api.speech_end(loud, 0.8, 1.2) == 1.2                                # speech to the end: unchanged
+    syl = [{"start": 0.0, "end": 0.8, "text": "สวัส"}, {"start": 0.8, "end": 2.7, "text": "ดี"}]
+    assert api._end_at_speech(syl, wav)[-1]["end"] == end
+
+
 def test_bad_weights_name():
     with pytest.raises(ValueError):
         poopeyasr.load("unused", weights="fp16")
@@ -112,7 +135,8 @@ def test_model_end_to_end(tmp_path):
     rng = np.random.default_rng(1)
     short = rng.normal(0, 0.05, 5 * SR).astype(np.float32)
     r = m.transcribe(short)
-    assert {"text": r["text"], "syllables": r["syllables"]} == m.model.transcribe(short)   # as infer.py reads it
+    raw = m.model.transcribe(short)                         # as infer.py reads it, then tidied and its end trimmed
+    assert r == api._result(raw["text"], api._end_at_speech(raw["syllables"], short))
     assert r["words"] == words(r)
     long = rng.normal(0, 0.05, 70 * SR).astype(np.float32)
     long[int(25 * SR):int(25.5 * SR)] = 0
@@ -124,7 +148,9 @@ def test_model_end_to_end(tmp_path):
     s = m.stream()
     for i in range(0, len(short), 1600):
         s.feed(short[i:i + 1600])
-    assert s.finish() == m.model.transcribe(short, stream=True)
+    raw = m.model.transcribe(short, stream=True)
+    assert s.finish() == m.transcribe(short, stream=True) == api._result(raw["text"],
+                                                                         api._end_at_speech(raw["syllables"], short))
     path = tmp_path / "clip.wav"
     sf.write(path, long, SR)
     assert m.transcribe(str(path))["text"] == r["text"]

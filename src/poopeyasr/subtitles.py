@@ -17,6 +17,24 @@ def _width(text):
     return sum(not unicodedata.combining(c) and unicodedata.category(c) != "Mn" for c in text)
 
 
+LEAD = "\u0e40\u0e41\u0e42\u0e43\u0e44"      # เ แ โ ใ ไ: written before the consonant they are spoken after
+
+
+def tidy(syllables):
+    """the syllables, each vowel written before its consonant (เ แ โ ใ ไ) moved from the end of one syllable to the
+    next, where it is spoken: the model writes "ว่าเ" "ปลือก" for "ว่า" "เปลือก" """
+    out = [dict(s) for s in syllables if s["text"]]
+    for i in range(len(out) - 1):
+        t, k = out[i]["text"], len(out[i]["text"])
+        while k and t[k - 1] in LEAD:
+            k -= 1
+        if k < len(t) and "\u0e01" <= out[i + 1]["text"][:1] <= "\u0e2e":
+            out[i]["text"], out[i + 1]["text"] = t[:k], t[k:] + out[i + 1]["text"]
+            if not k:                                   # nothing left: its time goes to the syllable it joined
+                out[i + 1]["start"] = out[i]["start"]
+    return [s for s in out if s["text"]]
+
+
 def _shown(s):
     """a syllable's start, from the speech rather than from the pause before it"""
     return s["end"] - SYL_S if s["end"] - s["start"] - SYL_S >= TRIM_S else s["start"]
@@ -45,16 +63,25 @@ def _word_starts(text, off):
     return starts
 
 
+def _spans(syl, k=0):
+    """tidied syllables -> [(a, b)]: the syllables a:b of each word, from syllable k on"""
+    off = [0]
+    for s in syl[k:]:
+        off.append(off[-1] + len(s["text"]))
+    text = "".join(s["text"] for s in syl[k:])
+    cut = [0] + _word_starts(text, off) + [len(syl) - k] if len(syl) > k else [0]
+    return [(k + a, k + b) for a, b in zip(cut, cut[1:]) if text[off[a]:off[b]].strip()]
+
+
+def _word(syl, a, b):
+    return {"start": round(_shown(syl[a]), 2), "end": syl[b - 1]["end"],
+            "text": "".join(s["text"] for s in syl[a:b]).strip()}
+
+
 def words(result):
     """{"syllables": [...]} -> [{"start", "end", "text"}], one for each word"""
-    syl = [s for s in result["syllables"] if s["text"]]
-    off = [0]
-    for s in syl:
-        off.append(off[-1] + len(s["text"]))
-    text = "".join(s["text"] for s in syl)
-    cut = [0] + _word_starts(text, off) + [len(syl)] if syl else [0]
-    return [{"start": round(_shown(syl[a]), 2), "end": syl[b - 1]["end"], "text": text[off[a]:off[b]].strip()}
-            for a, b in zip(cut, cut[1:]) if text[off[a]:off[b]].strip()]
+    syl = tidy(result["syllables"])
+    return [_word(syl, a, b) for a, b in _spans(syl)]
 
 
 def _word_ends(text):
@@ -70,7 +97,7 @@ def _word_ends(text):
 def cues(result, max_chars=40, max_s=6.0, pause_s=0.6):
     """{"syllables": [...]} -> [(start, end, text)]: a new cue after a pause of pause_s or more, and before a cue
     would pass max_chars on screen or last longer than max_s"""
-    syl = [s for s in result["syllables"] if s["text"]]
+    syl = tidy(result["syllables"])
     if not syl:
         return []
     off = [0]

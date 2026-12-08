@@ -41,8 +41,8 @@ print(result["text"])
 print(result["words"][:3])                  # [{"start": 0.12, "end": 0.5, "text": "สวัสดี"}, ...]
 ```
 
-Every word and every syllable (`result["syllables"]`) has a start and end time in seconds. Thai words come from
-[PyThaiNLP](https://github.com/PyThaiNLP/pythainlp); two words that share a syllable come as one.
+Every word and every syllable (`result["syllables"]`) has a start and end time in seconds, the last one ending
+where the speech does. Thai words come from [PyThaiNLP](https://github.com/PyThaiNLP/pythainlp).
 
 From the command line:
 
@@ -60,8 +60,8 @@ Recordings longer than 30 seconds are cut at pauses and read piece by piece.
 stream = model.stream()
 for piece in audio_pieces:                  # 16 kHz mono float32, any piece size
     print(stream.feed(piece)["text"])       # text is final 640 to 1,280 ms after it is spoken
-result = stream.finish()
-print(result["text"], poopeyasr.words(result))
+result = stream.finish()                    # text, words and syllables, as transcribe gives them
+print(result["words"])
 ```
 
 [`examples/microphone.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).

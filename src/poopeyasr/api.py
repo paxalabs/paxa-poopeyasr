@@ -2,7 +2,7 @@
 import os, shutil, subprocess
 import numpy as np
 from .infer import FILES, SR, Model
-from .subtitles import words
+from .subtitles import _spans, _word, tidy, words
 
 REPO = "paxalabs/paxa-poopeyasr-50m"
 MAX_S = 30.0        # the longest clip the model was trained and tested on
@@ -64,6 +64,63 @@ def cut_points(wav, max_s=MAX_S, min_s=MIN_S, win_s=0.1):
     return cuts + [n]
 
 
+def speech_end(wav, start, end, win_s=0.02, hold_s=0.1):
+    """the time (seconds) speech stops in wav between start and end: hold_s after the last win_s window that is 6 dB
+    above the recording's quiet (its 10th percentile over the 30 s before end) and within 40 dB of the loudest one"""
+    hop = int(SR * win_s)
+
+    def level(a, b):
+        x = wav[max(0, int(a * SR)):max(0, int(b * SR))]
+        return np.sqrt(np.mean(np.square(x[:len(x) // hop * hop].reshape(-1, hop)), 1))
+
+    e = level(start, end)
+    if len(e) < 2 or not e.max():
+        return end
+    top = float(e.max())
+    over = max(top * 0.01, 2 * float(np.percentile(level(end - 30, end), 10)))
+    loud = np.nonzero(e >= over)[0]
+    if not len(loud):                                   # nothing stands out from the quiet: leave the end as it is
+        return end
+    return min(end, round(start + (int(loud[-1]) + 1) * win_s + hold_s, 2))
+
+
+def _end_at_speech(syl, wav):
+    """the model's last syllable runs to the end of the audio: end it where its speech ends"""
+    if syl:
+        syl = syl[:-1] + [dict(syl[-1], end=speech_end(wav, syl[-1]["start"], syl[-1]["end"]))]
+    return syl
+
+
+def _result(text, syl):
+    syl = tidy(syl)
+    return {"text": text, "words": words({"syllables": syl}), "syllables": syl}
+
+
+class Live:
+    """A live stream: feed(samples) returns the transcript made final so far, finish() all of it, each as
+    {"text", "words", "syllables"}. Words more than OPEN syllables back are kept, not split again."""
+    OPEN = 50
+
+    def __init__(self, stream):
+        self.s, self.kept, self.k = stream, [], 0          # the words kept, and the syllable after them
+
+    def feed(self, piece):
+        return self._result(self.s.feed(piece))
+
+    def finish(self):
+        r = self.s.finish()
+        return self._result(dict(r, syllables=_end_at_speech(r["syllables"], self.s.buf)))  # buf: the audio fed
+
+    def _result(self, r):
+        syl = tidy(r["syllables"])
+        new = _spans(syl, self.k)
+        out = self.kept + [_word(syl, a, b) for a, b in new]
+        for a, b in new:
+            if b <= len(syl) - self.OPEN:
+                self.kept.append(_word(syl, a, b)); self.k = b
+        return {"text": r["text"], "words": out, "syllables": syl}
+
+
 class Recognizer:
     """model.transcribe(file or samples) for recordings of any length; model.stream() for live audio."""
 
@@ -75,10 +132,9 @@ class Recognizer:
         {"start", "end", "text"} with times in seconds. Recordings longer than 30 s are cut at pauses and read piece
         by piece; stream=True reads the audio as a live stream would instead."""
         wav = read_audio(audio) if isinstance(audio, (str, os.PathLike)) else np.asarray(audio, np.float32)
-        r = self.model.transcribe(wav, stream=True) if stream else self._pieces(wav)
-        return {"text": r["text"], "words": words(r), "syllables": r["syllables"]}
-
-    def _pieces(self, wav):
+        if stream:
+            r = self.model.transcribe(wav, stream=True)
+            return _result(r["text"], _end_at_speech(r["syllables"], wav))
         cuts = cut_points(wav)
         texts, syl = [], []
         for a, b in zip(cuts, cuts[1:]):
@@ -87,9 +143,9 @@ class Recognizer:
                 texts.append(r["text"].strip())
             t0, t1 = a / SR, b / SR                              # a piece's last frame may reach past its cut
             syl += [{"start": round(min(s["start"] + t0, t1), 2), "end": round(min(s["end"] + t0, t1), 2),
-                     "text": s["text"]} for s in r["syllables"]]
-        return {"text": " ".join(texts), "syllables": syl}
+                     "text": s["text"]} for s in _end_at_speech(r["syllables"], wav[a:b])]
+        return _result(" ".join(texts), syl)
 
     def stream(self):
-        """A live stream: s.feed(samples) returns the text made final so far, s.finish() all of it."""
-        return self.model.stream()
+        """A live stream: s.feed(samples) returns the transcript made final so far, s.finish() all of it."""
+        return Live(self.model.stream())
