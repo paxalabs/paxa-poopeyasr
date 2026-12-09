@@ -7,6 +7,7 @@ words, a beam search picks instead the characters that score best on
 
 so a boost word wins where the model heard something close to it. Where no boost word is close, the text is the
 model's own."""
+import unicodedata, warnings
 import numpy as np
 import torch
 
@@ -18,7 +19,9 @@ NEAR = 8.0      # a place tries its BEAM likeliest characters this close to its 
 
 class Boost:
     """boost words over the model's characters: a list (each character worth `score`) or a dict word -> score.
-    The model writes English in lower case, without digits or punctuation."""
+    The model writes English in lower case, numbers as words, and no punctuation: punctuation in a boost word reads
+    as a space ("Wi-Fi" as "wi fi"), and a word with characters the model never writes, such as digits, is left out
+    with a warning."""
 
     def __init__(self, words, chars, score=SCORE):
         ids = {c: i for i, c in enumerate(chars) if i > 1}
@@ -27,18 +30,19 @@ class Boost:
         # a trie of the words, with Aho-Corasick fail links: a node is the longest end of the text that begins a word
         self.next, self.fail, self.gain, won = [{}], [0], [0.0], [0.0]
         for w, sc in sorted(words.items(), key=lambda kv: -kv[1]):
-            t = " ".join(w.lower().split())
+            t = " ".join("".join(" " if c not in ids and unicodedata.category(c)[0] in "PSZ" else c
+                                 for c in w.lower()).split())
             bad = sorted({c for c in t if c not in ids})
-            if bad:
-                raise ValueError("boost word %r: the model never writes %s" % (w, " ".join(map(repr, bad))))
+            if bad or not t:
+                warnings.warn("boost word %r left out: the model never writes %s" % (w, " ".join(map(repr, bad))))
+                continue
             s = 0
             for c in t:
                 if ids[c] not in self.next[s]:
                     self.next[s][ids[c]] = len(self.next)
                     self.next.append({}); self.fail.append(0); self.gain.append(self.gain[s] + sc); won.append(0.0)
                 s = self.next[s][ids[c]]
-            if t:
-                won[s] = max(won[s], sc * len(t))
+            won[s] = max(won[s], sc * len(t))
         order = list(self.next[0].values())
         for u in order:
             for c, v in self.next[u].items():

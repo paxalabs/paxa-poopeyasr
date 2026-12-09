@@ -179,8 +179,10 @@ def test_boost_finds_a_word_that_starts_inside_a_false_start():
     s = Search(Boost(["ABAC"], chars))                                    # the model writes English in lower case
     s.extend(_logits(chars, _heard("ababad", {"c": -2.0})))
     assert _ctc(chars, s.path()) == "ababac"
-    with pytest.raises(ValueError, match="'-'"):
-        Boost(["ab-c"], chars)
+    with pytest.warns(UserWarning, match="'ab1' left out"):            # the model writes no digits
+        s = Search(Boost(["A-Ba", "ab1"], chars))                         # punctuation reads as a space
+    s.extend(_logits(chars, _heard("a bd", {"a": -2.0})))
+    assert _ctc(chars, s.path()) == "a ba"
 
 
 def _random_model(path, wav):

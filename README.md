@@ -70,8 +70,8 @@ result = model.transcribe("clip.wav", boost=["Paxa Labs", "กะหล่ำป
 
 A boost word wins where the model heard something close to it, and changes nothing elsewhere. Raise `boost_score`
 to favour the words more, at the risk of hearing them where they were not said, or give each word its own score
-with a dict. Boost words use the characters the model writes: Thai, and English letters in any case, without digits
-or punctuation. `model.stream(boost=[...])` takes them too.
+with a dict. The model writes numbers as words, so a boost word with digits is left out with a warning, and
+punctuation in one reads as a space ("Wi-Fi" as "wi fi"). `model.stream(boost=[...])` takes them too.
 
 ## Live streaming
 
