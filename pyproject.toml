@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "paxa-poopeyasr"
-version = "0.2.0"
-description = "Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters: fast on a CPU, with word and syllable timestamps, live streaming and subtitles."
+version = "0.3.0"
+description = "Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters: fast on a CPU, with word and syllable timestamps, word boost, live streaming and subtitles."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.9"
 authors = [{ name = "Paxa Labs" }]
-keywords = ["thai", "asr", "speech-recognition", "speech-to-text", "stt", "thai-asr", "subtitles", "word-timestamps", "streaming", "code-switching", "isan"]
+keywords = ["thai", "asr", "speech-recognition", "speech-to-text", "stt", "thai-asr", "subtitles", "word-timestamps", "word-boost", "hotwords", "contextual-biasing", "streaming", "code-switching", "isan"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Natural Language :: Thai",

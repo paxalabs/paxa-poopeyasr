@@ -6,7 +6,7 @@
 
 <p align="center">
   Open Thai and English speech recognition (ASR, speech-to-text) in 50.5M parameters.<br>
-  Fast on a CPU, with a timestamp for every word and syllable, live streaming and subtitles.
+  Fast on a CPU, with a timestamp for every word and syllable, word boost, live streaming and subtitles.
 </p>
 
 <p align="center">
@@ -20,6 +20,13 @@
 It transcribes Thai, English, and Thai with English words in it, including Isan. On the
 [Thai ASR Leaderboard](https://thai-asr-leaderboard.visai.ai/) of 1 December 2026 it had the lowest weighted
 character error rate of the open models (13.33%), at 161 times real time on 8 CPU threads.
+
+- A start and end time for every word and syllable
+- Word boost: names and terms you list win where the model heard something close to them
+- Subtitles (SRT, WebVTT) that break between words, never inside one
+- Live streaming, the text final 640 to 1,280 ms after it is spoken
+- Recordings of any length, in any format ffmpeg reads
+- Runs on a CPU; the int8 weights are a 57 MB download
 
 ## Install
 
@@ -50,9 +57,21 @@ From the command line:
 poopeyasr clip.wav                          # prints the text
 poopeyasr video.mp4 --srt                   # writes video.srt (Thai subtitles)
 poopeyasr clip.wav --json                   # text, word and syllable times
+poopeyasr clip.wav --boost "Paxa Labs" กะหล่ำปีแดง     # favours these words
 ```
 
 Recordings longer than 30 seconds are cut at pauses and read piece by piece.
+
+## Word boost
+
+```python
+result = model.transcribe("clip.wav", boost=["Paxa Labs", "กะหล่ำปีแดง"])
+```
+
+A boost word wins where the model heard something close to it, and changes nothing elsewhere. Raise `boost_score`
+to favour the words more, at the risk of hearing them where they were not said, or give each word its own score
+with a dict. Boost words use the characters the model writes: Thai, and English letters in any case, without digits
+or punctuation. `model.stream(boost=[...])` takes them too.
 
 ## Live streaming
 
@@ -92,11 +111,13 @@ The code is Apache 2.0. The weights, on Hugging Face, are CC BY-SA 4.0.
 
 Paxa PoopeyASR เป็นโมเดลแปลงเสียงพูดเป็นข้อความ (ASR / Speech-to-Text) แบบโอเพนซอร์สสำหรับภาษาไทยและภาษาอังกฤษ
 ขนาด 50.5 ล้านพารามิเตอร์ จาก [Paxa Labs](https://paxalabs.com) ถอดเสียงภาษาไทย ภาษาอังกฤษ ภาษาไทยที่มีคำอังกฤษปน
-และภาษาอีสาน พร้อมเวลาของทุกคำและทุกพยางค์ ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
+และภาษาอีสาน พร้อมเวลาของทุกคำและทุกพยางค์ ระบุคำที่ต้องการให้จำได้แม่นขึ้น (word boost) เช่นชื่อคนหรือศัพท์เฉพาะ
+ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
 
 ```bash
 pip install paxa-poopeyasr
 poopeyasr video.mp4 --srt                   # ทำซับไตเติลภาษาไทย
+poopeyasr clip.wav --boost กะหล่ำปีแดง          # เน้นคำที่ระบุ
 ```
 
 ใช้ได้ทั้งส่วนตัวและเชิงพาณิชย์ โปรดให้เครดิต **"Paxa PoopeyASR by Paxa Labs"** พร้อมลิงก์ไปยัง

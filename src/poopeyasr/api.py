@@ -1,7 +1,9 @@
 """Load the model, read audio files of any length, and transcribe them."""
 import os, shutil, subprocess
 import numpy as np
-from .infer import FILES, SR, Model
+import torch
+from .boost import SCORE, Boost, Search
+from .infer import FILES, SLOTS, SR, Model, ends_of, verdicts
 from .subtitles import _spans, _word, tidy, words
 
 REPO = "paxalabs/paxa-poopeyasr-50m"
@@ -95,6 +97,77 @@ def _end_at_speech(syl, wav):
     return syl
 
 
+@torch.no_grad()
+def _places(m, wav):
+    """infer's Model.transcribe short of its last step: each place's character logits, the syllable each place is
+    in, and each syllable's frames (None for no sound)"""
+    x, n = m.mel(torch.as_tensor(wav, dtype=torch.float32, device=m.dev))
+    if n < 2:
+        return None
+    h, olen = m.net.frames(x.to(m.dt), n)
+    ends = ends_of(verdicts(m.net, h[0], 0, True), True); k = len(ends)
+    seg = torch.from_numpy(np.minimum(np.searchsorted(ends, np.arange(olen), side="left"), k - 1)).to(m.dev)
+    logits, slot = m.net.read(h, seg, k)
+    spans = [(int(ends[j - 1]) + 1 if j else 0, int(ends[j]) + 1 if j < k - 1 else olen) for j in range(k)]
+    return logits, slot.tolist(), spans
+
+
+def _read(m, wav, boost):
+    """m.transcribe(wav), the characters picked with the boost words"""
+    if boost is None:
+        return m.transcribe(wav)
+    p = _places(m, wav)
+    if p is None:
+        return {"text": "", "syllables": []}
+    s = Search(boost)
+    s.extend(p[0])
+    return m.text(s.path(), p[1], p[2])
+
+
+class _Tap:
+    """a stream's network, each reading kept with the number of syllables final before it"""
+
+    def __init__(self, net, stream):
+        self._net, self._s, self.seen = net, stream, []
+
+    def __getattr__(self, k):
+        return getattr(self._net, k)
+
+    def read(self, h, seg, n):
+        logits, slot = self._net.read(h, seg, n)
+        self.seen.append((len(self._s.spans), logits, slot.cpu().numpy()))
+        return logits, slot
+
+
+class _Boosted:
+    """infer's live stream, the characters picked with the boost words"""
+
+    def __init__(self, model, boost):
+        self.m, self.s, self.search = model, model.stream(), Search(boost)
+        self.tap = self.s.net = _Tap(self.s.net, self.s)
+
+    @property
+    def buf(self):
+        return self.s.buf
+
+    def feed(self, piece):
+        self.s.feed(piece)
+        return self._text()
+
+    def finish(self):
+        self.s.finish()
+        return self._text()
+
+    def _text(self):
+        seen, self.tap.seen = self.tap.seen, []
+        for i, (a, logits, slot) in enumerate(seen):     # a reading makes the places of syllables a to z final, as
+            z = seen[i + 1][0] if i + 1 < len(seen) else len(self.s.spans)     # infer's Stream._read keeps them
+            s0 = max(a - SLOTS, 0)
+            keep = (slot >= a - s0) & (slot < z - s0)
+            self.search.extend(logits[torch.from_numpy(keep).to(logits.device)])
+        return self.m.text(self.search.path(), self.s.slots, self.s.spans)
+
+
 def _result(text, syl):
     syl = tidy(syl)
     return {"text": text, "words": words({"syllables": syl}), "syllables": syl}
@@ -131,18 +204,22 @@ class Recognizer:
     def __init__(self, model):
         self.model = model
 
-    def transcribe(self, audio, stream=False):
+    def transcribe(self, audio, stream=False, boost=None, boost_score=SCORE):
         """A file path or 16 kHz mono float samples -> {"text", "words", "syllables"}, each word and syllable
         {"start", "end", "text"} with times in seconds. Recordings longer than 30 s are cut at pauses and read piece
-        by piece; stream=True reads the audio as a live stream would instead."""
+        by piece; stream=True reads the audio as a live stream would instead. boost: words to favour, such as names
+        and terms (a list, or a dict word -> score), each character worth boost_score."""
         wav = read_audio(audio) if isinstance(audio, (str, os.PathLike)) else np.asarray(audio, np.float32)
+        bst = self._boost(boost, boost_score)
         if stream:
-            r = self.model.transcribe(wav, stream=True)
+            s = self._stream(bst)
+            s.feed(wav)
+            r = s.finish()
             return _result(r["text"], _end_at_speech(r["syllables"], wav))
         cuts = cut_points(wav)
         texts, syl = [], []
         for a, b in zip(cuts, cuts[1:]):
-            r = self.model.transcribe(wav[a:b])
+            r = _read(self.model, wav[a:b], bst)
             if r["text"]:
                 texts.append(r["text"].strip())
             t0, t1 = a / SR, b / SR                              # a piece's last frame may reach past its cut
@@ -150,6 +227,13 @@ class Recognizer:
                      "text": s["text"]} for s in _end_at_speech(r["syllables"], wav[a:b])]
         return _result(" ".join(texts), syl)
 
-    def stream(self):
-        """A live stream: s.feed(samples) returns the transcript made final so far, s.finish() all of it."""
-        return Live(self.model.stream())
+    def stream(self, boost=None, boost_score=SCORE):
+        """A live stream: s.feed(samples) returns the transcript made final so far, s.finish() all of it. boost: as
+        for transcribe (a boost word may replace what was heard once the stream has heard it whole)."""
+        return Live(self._stream(self._boost(boost, boost_score)))
+
+    def _boost(self, words, score):
+        return Boost(words, self.model.chars, score) if words else None
+
+    def _stream(self, boost):
+        return self.model.stream() if boost is None else _Boosted(self.model, boost)
