@@ -26,7 +26,9 @@ jobs:
       # The CPU build of torch: the default Linux wheel brings several GB of CUDA libraries.
       - run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv pip install -e ".[test]"
-      # The model test skips itself: it needs the weights (POOPEYASR_TEST_MODEL).
+      # The ONNX graphs and their runner, checked against the package on a small model with random weights.
+      - run: uv pip install onnx onnxruntime
+      # The model tests skip themselves: they need the weights (POOPEYASR_TEST_MODEL).
       - run: .venv/bin/python -m pytest
 
   js:

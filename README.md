@@ -30,6 +30,7 @@ character error rate of the open models (13.33%), at 161 times real time on 8 CP
 - Runs on a CPU; the int8 weights are a 57 MB download
 - Runs in a web page too, on WebGPU or WebAssembly, with the JavaScript package
   [`@paxalabs/poopeyasr`](https://github.com/paxalabs/paxa-poopeyasr/tree/main/js)
+- ONNX graphs, fp32 and int8, for ONNX Runtime and other runtimes
 
 ## Install
 
@@ -102,6 +103,34 @@ import { load } from "@paxalabs/poopeyasr";
 const model = await load();
 const result = await model.transcribe(file);
 ```
+
+## ONNX
+
+The network is on Hugging Face as ONNX graphs too, in `onnx/` beside the weights (opset 17), fp32 and int8:
+
+| Graph | Reads |
+| --- | --- |
+| `model.onnx`, `model.int8.onnx` | a clip of up to 30 s, whole |
+| `stream.onnx`, `stream.int8.onnx` | a live stream, a step at a time: two 640 ms chunks, with what it keeps of the 12 before |
+| `read.onnx`, `read.int8.onnx` | a live stream's syllables |
+
+[`examples/onnx_transcribe.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/onnx_transcribe.py)
+runs them with numpy and onnxruntime, no torch, and gives the same text as `transcribe`, whole and live:
+
+```bash
+pip install onnxruntime numpy soundfile
+hf download paxalabs/paxa-poopeyasr-50m --include "onnx/*.int8.onnx" --local-dir poopeyasr
+python examples/onnx_transcribe.py poopeyasr/onnx clip.wav --int8              # a 16 kHz WAV; --stream to read it live
+```
+
+`model.onnx` takes the log-mel features of a clip's sound, `features` [T, 128] (T = samples // 160), and gives
+`logits` [P, 101] (the scores of each character place), `slots` [P] (the syllable each place is in) and `ends` [K]
+(the 20 ms frame each syllable ends on). The text is each place's best character, repeats merged and blanks dropped
+within each syllable. The features, that reading, the syllable times, cutting long recordings and the live stream's
+bookkeeping stay in code, a few lines each in the example. The int8 graphs keep each weight as int8 with its scale and
+dequantize it in the graph: they compute with exactly the weights `load(weights="int8")` does.
+[`tools/onnx_export.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/tools/onnx_export.py) writes the graphs
+from the safetensors files.
 
 ## License
 
