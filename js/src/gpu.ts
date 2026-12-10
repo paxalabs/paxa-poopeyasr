@@ -5,7 +5,7 @@
 // into one compute pass; a stage ends where the CPU needs its result.
 
 /// <reference types="@webgpu/types" />
-import type { Backend, Matrix, Span } from "./net.ts";
+import type { Backend, Matrix, Part, Span } from "./net.ts";
 import type { Conv1d, Conv2d, Linear, Norm, Weights } from "./weights.ts";
 
 export interface GpuMatrix extends Matrix {
@@ -316,11 +316,14 @@ fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) g: vec3u)
     Y[(g.x * p.nq + q) * p.d + i] = acc;
   }
 }`,
-  // Softmax of each row in place, a row a workgroup.
+  // Softmax of each row in place, a row a workgroup. With masked set,
+  // row r (query l0 + r % m) reads the columns from L[l0 + r % m] on,
+  // the ones before it zeroed.
   softmax: () => /* wgsl */ `
-struct P { rows: u32, cols: u32 }
+struct P { rows: u32, cols: u32, m: u32, l0: u32, masked: u32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var<storage, read_write> S: array<f32>;
+@group(0) @binding(2) var<storage, read> L: array<u32>;
 var<workgroup> red: array<f32, 64>;
 
 @compute @workgroup_size(64)
@@ -328,8 +331,10 @@ fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) g: vec3u)
   let row = g.y * ${MAX_GROUPS}u + g.x;
   if (row >= p.rows) { return; }
   let base = row * p.cols;
+  var j0 = 0u;
+  if (p.masked != 0u) { j0 = L[p.l0 + row % p.m]; }
   var top = -3.0e38;
-  for (var i = l.x; i < p.cols; i += 64u) { top = max(top, S[base + i]); }
+  for (var i = j0 + l.x; i < p.cols; i += 64u) { top = max(top, S[base + i]); }
   red[l.x] = top;
   workgroupBarrier();
   for (var s = 32u; s > 0u; s >>= 1u) {
@@ -339,7 +344,7 @@ fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) g: vec3u)
   top = red[0];
   workgroupBarrier();
   var sum = 0.0;
-  for (var i = l.x; i < p.cols; i += 64u) { sum += exp(S[base + i] - top); }
+  for (var i = j0 + l.x; i < p.cols; i += 64u) { sum += exp(S[base + i] - top); }
   red[l.x] = sum;
   workgroupBarrier();
   for (var s = 32u; s > 0u; s >>= 1u) {
@@ -347,7 +352,7 @@ fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) g: vec3u)
     workgroupBarrier();
   }
   let inv = 1.0 / red[0];
-  for (var i = l.x; i < p.cols; i += 64u) { S[base + i] = exp(S[base + i] - top) * inv; }
+  for (var i = l.x; i < p.cols; i += 64u) { S[base + i] = select(0.0, exp(S[base + i] - top) * inv, i >= j0); }
 }`,
   // LayerNorm, a row a workgroup.
   norm: () => /* wgsl */ `
@@ -437,7 +442,8 @@ export class Gpu implements Backend<GpuMatrix> {
 
   static async create(weights: Weights): Promise<Gpu | null> {
     const adapter = await globalThis.navigator?.gpu?.requestAdapter({ powerPreference: "high-performance" });
-    if (!adapter) return null;
+    // a fallback adapter runs on the CPU, slower than the WebAssembly kernels
+    if (!adapter || adapter.info?.isFallbackAdapter) return null;
     const device = await adapter.requestDevice({
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
@@ -558,30 +564,47 @@ export class Gpu implements Backend<GpuMatrix> {
     return y;
   }
 
-  attention(qkv: GpuMatrix, heads: number): GpuMatrix {
+  attention(qkv: GpuMatrix, heads: number, from = 0, lo?: Int32Array): GpuMatrix {
     const t = qkv.rows;
     const d = qkv.cols / 3;
     const dh = d / heads;
-    const y = this.output(t, d);
+    const nq = t - from;
+    const y = this.output(nq, d);
     // As many heads, then queries, at a time as SCORES bytes of scores hold.
     const fit = Math.floor(Math.min(SCORES, this.device.limits.maxStorageBufferBindingSize) / (t * 4));
-    const per = Math.max(1, Math.min(heads, Math.floor(fit / t)));
-    const qb = Math.min(t, fit);
+    const per = Math.max(1, Math.min(heads, Math.floor(fit / nq)));
+    const qb = Math.min(nq, fit);
     const scores = this.output(per * qb, t);
+    const first = lo ? this.ints(lo) : this.dummy;
     for (let h0 = 0; h0 < heads; h0 += per) {
       const n = Math.min(per, heads - h0);
-      for (let q0 = 0; q0 < t; q0 += qb) {
-        const m = Math.min(qb, t - q0);
-        this.dispatch("scores", [m, t, dh, d, dh, h0, q0], [1 / Math.sqrt(dh)], [qkv.buf, scores.buf],
+      for (let q0 = 0; q0 < nq; q0 += qb) {
+        const m = Math.min(qb, nq - q0);
+        this.dispatch("scores", [m, t, dh, d, dh, h0, from + q0], [1 / Math.sqrt(dh)], [qkv.buf, scores.buf],
           [Math.ceil(t / 64), Math.ceil(m / 64), n]);
         const rows = n * m;
-        this.dispatch("softmax", [rows, t], [], [scores.buf],
+        this.dispatch("softmax", [rows, t, m, q0, lo ? 1 : 0], [], [scores.buf, first],
           [Math.min(rows, MAX_GROUPS), Math.ceil(rows / MAX_GROUPS)]);
         this.dispatch("sums", [m, dh, t, d, dh, h0, q0], [], [scores.buf, qkv.buf, y.buf],
           [Math.ceil(dh / 64), Math.ceil(m / 64), n]);
       }
     }
     this.free(scores);
+    return y;
+  }
+
+  join(parts: Part<GpuMatrix>[]): GpuMatrix {
+    const y = this.output(parts.reduce((n, [, r0, r1]) => n + r1 - r0, 0), parts[0][0].cols);
+    // copies go between compute passes
+    this.pass?.end();
+    this.pass = null;
+    this.encoder ??= this.device.createCommandEncoder();
+    const row = y.cols * 4;
+    let at = 0;
+    for (const [x, r0, r1] of parts) {
+      this.encoder.copyBufferToBuffer(x.buf, r0 * row, y.buf, at * row, (r1 - r0) * row);
+      at += r1 - r0;
+    }
     return y;
   }
 

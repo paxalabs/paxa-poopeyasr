@@ -1,6 +1,7 @@
 // The network's forward pass over a backend (the CPU or WebGPU), as the
 // Python package's infer.py runs a whole clip: the frame net, the
 // syllable cuts, then each syllable read into a few character places.
+// stream.ts runs the same parts a chunk at a time.
 
 import type { Block, Conv1d, Conv2d, Linear, Norm, Weights } from "./weights.ts";
 
@@ -19,8 +20,12 @@ export interface Backend<M extends Matrix = Matrix> {
   /** x W^T + b, then GELU when asked, then plus `residual`. */
   linear(x: M, layer: Linear, gelu?: boolean, residual?: M): M;
   norm(x: M, layer: Norm): M;
-  /** Attention over every row: qkv [rows][3 d] -> [rows][d]. */
-  attention(qkv: M, heads: number): M;
+  /** Attention: qkv [rows][3 d] -> [rows - from][d], the queries being
+   * rows from on. Query from + r reads the keys from lo[r] on (every key
+   * without lo). */
+  attention(qkv: M, heads: number, from?: number, lo?: Int32Array): M;
+  /** Each part's rows, one part after another. */
+  join(parts: Part<M>[]): M;
   /** x + GELU(conv(x)) over time, `left` frames of zeros before. */
   convGelu(x: M, layer: Conv1d, left: number): M;
   /** Each row beside the next one (zeros after the last): [rows][2 cols]. */
@@ -36,6 +41,9 @@ export interface Backend<M extends Matrix = Matrix> {
 /** One syllable's frames, start inclusive and end exclusive. */
 export type Span = [number, number];
 
+/** Rows r0 .. r1 - 1 of a matrix. */
+export type Part<M extends Matrix = Matrix> = [M, number, number];
+
 export interface Places {
   /** [places][nch + 1] character logits. */
   logits: Float32Array;
@@ -44,23 +52,34 @@ export interface Places {
   spans: Span[];
 }
 
-function block<M extends Matrix>(b: Backend<M>, x: M, layer: Block): M {
+/** A transformer block over x. With past (the q, k, v rows of earlier
+ * frames), x's rows also read past's keys, each from lo[r] on; then
+ * x's own q, k, v rows are returned beside the output, unfreed. */
+export function block<M extends Matrix>(
+  b: Backend<M>,
+  x: M,
+  layer: Block,
+  past?: M,
+  lo?: Int32Array,
+): { out: M; qkv: M } {
   const y = b.norm(x, layer.n1);
   const qkv = b.linear(y, layer.qkv);
-  const a = b.attention(qkv, layer.heads);
+  const keys = past ? b.join([[past, 0, past.rows], [qkv, 0, qkv.rows]]) : qkv;
+  const a = b.attention(keys, layer.heads, past?.rows ?? 0, lo);
   const x2 = b.linear(a, layer.o, false, x);
   const y2 = b.norm(x2, layer.n2);
   const f = b.linear(y2, layer.f1, true);
-  const x3 = b.linear(f, layer.f2, false, x2);
-  b.free(y, qkv, a, y2, f);
-  return x3;
+  const out = b.linear(f, layer.f2, false, x2);
+  b.free(y, a, y2, f);
+  if (past) b.free(keys);
+  return { out, qkv };
 }
 
 function blocks<M extends Matrix>(b: Backend<M>, x: M, layers: Block[]): M {
   for (const layer of layers) {
-    const next = block(b, x, layer);
-    b.free(x);
-    x = next;
+    const { out, qkv } = block(b, x, layer);
+    b.free(x, qkv);
+    x = out;
   }
   return x;
 }
@@ -76,7 +95,6 @@ export async function places<M extends Matrix>(
   n: number,
 ): Promise<Places | null> {
   if (n < 2) return null;
-  const { db, up, upmax, nch } = w.config;
   const olen = Math.floor((n - 1) / 2) + 1;
 
   // The frame net. Frames from olen on never reach an earlier frame:
@@ -90,21 +108,43 @@ export async function places<M extends Matrix>(
   const h = b.norm(hb, w.fnorm);
   b.free(hb);
 
-  // The cut reads each frame's state beside the next one's (zeros
-  // after the last): a syllable ends where its first logit is above 0.
+  // A syllable ends where the whole clip's logit is above 0.
+  const cut = await cuts(b, w, h);
+  const ends: number[] = [];
+  for (let t = 0; t < olen; t++) if (cut[t * 2] > 0) ends.push(t);
+  if (!ends.length) ends.push(olen - 1);
+  const k = ends.length;
+  const spans: Span[] = ends.map((e, j) => [j ? ends[j - 1] + 1 : 0, j < k - 1 ? e + 1 : olen]);
+  const read = await syllables(b, w, h, spans);
+  b.free(h);
+  return { ...read, spans };
+}
+
+/** The cut's two logits for each frame of h, read beside the next one's
+ * (zeros after the last): [rows][2], the first for a whole clip, the
+ * second for a stream. */
+export async function cuts<M extends Matrix>(b: Backend<M>, w: Weights, h: M): Promise<Float32Array> {
   let c = b.pairs(h);
   w.cut.forEach((layer, i) => {
     const next = b.linear(c, layer, i < w.cut.length - 1);
     b.free(c);
     c = next;
   });
-  const cut = await b.download(c);
+  const out = await b.download(c);
   b.free(c);
-  const ends: number[] = [];
-  for (let t = 0; t < olen; t++) if (cut[t * 2] > 0) ends.push(t);
-  if (!ends.length) ends.push(olen - 1);
-  const k = ends.length;
-  const spans: Span[] = ends.map((e, j) => [j ? ends[j - 1] + 1 : 0, j < k - 1 ? e + 1 : olen]);
+  return out;
+}
+
+/** Frame states h and the syllables' frames (rows of h) -> each place's
+ * character logits and the syllable it is in. */
+export async function syllables<M extends Matrix>(
+  b: Backend<M>,
+  w: Weights,
+  h: M,
+  spans: Span[],
+): Promise<Omit<Places, "spans">> {
+  const { db, up, upmax, nch } = w.config;
+  const k = spans.length;
   const frames = spans.map(([f0, f1]) => f1 - f0);
   const dur = new Float32Array(k * db);
   frames.forEach((nf, j) => dur.set(w.dur.subarray(Math.min(nf, 63) * db, (Math.min(nf, 63) + 1) * db), j * db));
@@ -125,7 +165,7 @@ export async function places<M extends Matrix>(
   // queries, plus the embedding of its length.
   const wq = b.linear(h, w.q);
   const pooled = b.pool(h, wq, spans);
-  b.free(h, wq);
+  b.free(wq);
   const du = b.upload(dur, k, db);
   const z0 = b.linear(pooled, w.toB, false, du);
   b.free(pooled, du);
@@ -146,5 +186,5 @@ export async function places<M extends Matrix>(
   const logits = await b.download(lg);
   b.free(lg);
   if (logits.length !== total * (nch + 1)) throw new Error("The character head gave the wrong shape");
-  return { logits, slot, spans };
+  return { logits, slot };
 }

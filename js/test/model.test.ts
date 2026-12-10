@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Cpu } from "../src/cpu.ts";
-import { cutPoints, Engine } from "../src/engine.ts";
+import { Engine } from "../src/engine.ts";
+import { cutPoints } from "../src/levels.ts";
 import { mel } from "../src/mel.ts";
 import { places } from "../src/net.ts";
 import { readSafetensors, readWeights, type Config } from "../src/weights.ts";
@@ -64,7 +65,24 @@ else describe("against the Python package", async () => {
       expect(r.text).toBe(g.transcribe.text);
       expect(r.syllables).toEqual(g.transcribe.syllables);
       expect(r.words.map((w) => w.text).join("")).toBe(g.transcribe.words.map((w: any) => w.text).join(""));
-    });
+    }, 60_000);
+
+    // as tools/golden.py feeds a live stream: 100 ms at a time
+    for (const [name, boost] of [["live", undefined], ["live_boost", golden.boost]] as const) {
+      test(`${clip}: ${name}`, async () => {
+        const warn = console.warn;
+        console.warn = () => {};
+        const stream = engine.stream({ boost });
+        const feeds: string[] = [];
+        for (let i = 0; i < wav.length; i += 1600) feeds.push((await stream.feed(wav.subarray(i, i + 1600))).text);
+        const r = await stream.finish();
+        console.warn = warn;
+        expect(feeds).toEqual(g[name].feeds);
+        expect(r.text).toBe(g[name].result.text);
+        expect(r.syllables).toEqual(g[name].result.syllables);
+        expect(r.words.map((w) => w.text).join("")).toBe(g[name].result.words.map((w: any) => w.text).join(""));
+      }, 60_000);
+    }
 
     test(`${clip}: boosted transcript`, async () => {
       const warn = console.warn;
@@ -73,6 +91,6 @@ else describe("against the Python package", async () => {
       console.warn = warn;
       expect(r.text).toBe(g.boost.text);
       expect(r.syllables).toEqual(g.boost.syllables);
-    });
+    }, 60_000);
   }
 });

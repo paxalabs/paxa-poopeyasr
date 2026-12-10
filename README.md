@@ -95,13 +95,14 @@ print(result["words"])
 
 [`@paxalabs/poopeyasr`](https://github.com/paxalabs/paxa-poopeyasr/tree/main/js) runs the model in a web page, on
 WebGPU or on the CPU in WebAssembly, so the audio never leaves the device. It gives the same text and syllable times
-as this package.
+as this package, for a whole recording or live from the microphone.
 
 ```js
 import { load } from "@paxalabs/poopeyasr";
 
 const model = await load();
 const result = await model.transcribe(file);
+const listening = await model.listen({ onResult: (live) => console.log(live.text) });   // live from the microphone
 ```
 
 ## ONNX

@@ -88,7 +88,7 @@ function wordStarts(text: string, off: number[]): number[] {
 
 /** Tidied syllables -> [a, b]: the syllables a .. b - 1 of each word,
  * from syllable k on. */
-function spans(syl: Timed[], k = 0): [number, number][] {
+export function spans(syl: Timed[], k = 0): [number, number][] {
   const off = [0];
   for (const s of syl.slice(k)) off.push(off[off.length - 1] + s.text.length);
   const text = syl.slice(k).map((s) => s.text).join("");
@@ -101,7 +101,7 @@ function spans(syl: Timed[], k = 0): [number, number][] {
   return out;
 }
 
-const word = (syl: Timed[], a: number, b: number): Timed => ({
+export const word = (syl: Timed[], a: number, b: number): Timed => ({
   start: round2(shown(syl[a])),
   end: syl[b - 1].end,
   text: syl

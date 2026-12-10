@@ -3,7 +3,7 @@
 
 import { expect, spyOn, test } from "bun:test";
 import { Boost, Search } from "../src/boost.ts";
-import { cutPoints, speechEnd } from "../src/engine.ts";
+import { cutPoints, speechEnd } from "../src/levels.ts";
 import { SR } from "../src/mel.ts";
 import { cues, tidy, toSrt, toVtt, words } from "../src/subtitles.ts";
 import type { Timed } from "../src/text.ts";
@@ -170,6 +170,9 @@ test("the last word ends with the speech", () => {
   const e = speechEnd(quiet, 5.5, 8.0);
   expect(e).toBeGreaterThanOrEqual(5.9);
   expect(e).toBeLessThanOrEqual(6.05);
+  // a live stream holds the recording from 2 s on, after the last
+  // syllable's start: it is read from there, with the same end
+  expect(speechEnd(quiet.subarray(2 * SR), 1, 8.0, 2 * SR)).toBe(speechEnd(quiet, 2, 8.0));
 });
 
 /** [{character: logit}] for each place -> [places][characters], the

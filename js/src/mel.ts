@@ -114,6 +114,26 @@ const WINDOW = Float64Array.from(
   (_, i) => Math.fround(0.5 - 0.5 * Math.cos((2 * Math.PI * i) / NFFT)),
 );
 
+/** log10 mel rows m0 .. m1 - 1, row m windowing the samples at(m HOP)
+ * .. at(m HOP + NFFT - 1) of a signal padded as the features read it:
+ * [m1 - m0][NMEL], unscaled. */
+export function melRows(at: (i: number) => number, m0: number, m1: number): Float32Array {
+  const x = new Float32Array(Math.max(0, m1 - m0) * NMEL);
+  const frame = new Float64Array(NFFT);
+  const spec = new Float64Array(BINS);
+  for (let m = m0; m < m1; m++) {
+    for (let i = 0; i < NFFT; i++) frame[i] = Math.fround(at(m * HOP + i)) * WINDOW[i];
+    power(frame, spec);
+    for (let j = 0; j < NMEL; j++) {
+      const [lo, hi] = BAND[j];
+      let s = 0;
+      for (let i = lo; i < hi; i++) s += spec[i] * FB[i * NMEL + j];
+      x[(m - m0) * NMEL + j] = Math.fround(Math.log10(Math.max(s, 1e-10)));
+    }
+  }
+  return x;
+}
+
 /** 16 kHz samples -> { rows: [rows][NMEL] features, rows: a multiple of
  * 100 (at least 100), zero past the sound; n: the rows of sound }. */
 export function mel(wav: Float32Array): { x: Float32Array; rows: number; n: number } {
@@ -123,27 +143,14 @@ export function mel(wav: Float32Array): { x: Float32Array; rows: number; n: numb
   const at = (i: number) => (i < wav.length ? wav[i] : 0);
   // torch.stft(center=True, pad_mode="reflect"): 200 reflected samples each side
   const half = NFFT / 2;
-  const padded = (i: number) => {
+  const sound = melRows((i) => {
     const j = i - half;
     return at(j < 0 ? -j : j >= len ? 2 * (len - 1) - j : j);
-  };
-  const x = new Float32Array(rows * NMEL);
-  const frame = new Float64Array(NFFT);
-  const spec = new Float64Array(BINS);
+  }, 0, n);
   let top = -Infinity;
-  for (let m = 0; m < n; m++) {
-    for (let i = 0; i < NFFT; i++) frame[i] = Math.fround(padded(m * HOP + i)) * WINDOW[i];
-    power(frame, spec);
-    for (let j = 0; j < NMEL; j++) {
-      const [lo, hi] = BAND[j];
-      let s = 0;
-      for (let i = lo; i < hi; i++) s += spec[i] * FB[i * NMEL + j];
-      const v = Math.fround(Math.log10(Math.max(s, 1e-10)));
-      x[m * NMEL + j] = v;
-      if (v > top) top = v;
-    }
-  }
+  for (const v of sound) if (v > top) top = v;
+  const x = new Float32Array(rows * NMEL);
   const floor = Math.fround(top - 8.0);
-  for (let i = 0; i < n * NMEL; i++) x[i] = (Math.max(x[i], floor) + 4.0) / 4.0;
+  for (let i = 0; i < n * NMEL; i++) x[i] = (Math.max(sound[i], floor) + 4.0) / 4.0;
   return { x, rows, n };
 }

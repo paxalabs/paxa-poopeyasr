@@ -6,17 +6,13 @@
 import { Boost, SCORE, Search } from "./boost.ts";
 import { Cpu } from "./cpu.ts";
 import { Gpu } from "./gpu.ts";
+import { cutPoints, endAtSpeech } from "./levels.ts";
 import { mel, SR } from "./mel.ts";
 import { places, type Backend, type Matrix } from "./net.ts";
+import { Stream } from "./stream.ts";
 import { tidy, words } from "./subtitles.ts";
 import { best, round2, text, type Timed } from "./text.ts";
 import { readWeights, type Config, type Weights } from "./weights.ts";
-
-// The longest clip the model was trained and tested on, in seconds.
-const MAX_S = 30.0;
-// A long recording is cut at its quietest point between MIN_S and MAX_S
-// into each piece.
-const MIN_S = 15.0;
 
 export type Device = "webgpu" | "cpu";
 
@@ -37,79 +33,6 @@ export interface TranscribeOptions {
   signal?: AbortSignal;
 }
 
-/** Root mean square of each whole window of `hop` samples. */
-function levels(x: Float32Array, hop: number): Float32Array {
-  const e = new Float32Array(Math.floor(x.length / hop));
-  for (let w = 0; w < e.length; w++) {
-    let s = 0;
-    for (let i = w * hop; i < (w + 1) * hop; i++) s += x[i] * x[i];
-    e[w] = Math.sqrt(s / hop);
-  }
-  return e;
-}
-
-/** Sample positions [0, ..., wav.length] that cut a long recording into
- * pieces of at most maxS seconds, each cut at the quietest winS window
- * between minS and maxS into its piece. */
-export function cutPoints(wav: Float32Array, maxS = MAX_S, minS = MIN_S, winS = 0.1): number[] {
-  const n = wav.length;
-  const hop = Math.trunc(SR * winS);
-  const cuts = [0];
-  while (n - cuts[cuts.length - 1] > maxS * SR) {
-    const at = cuts[cuts.length - 1];
-    const a = at + Math.trunc(minS * SR);
-    const b = at + Math.trunc(maxS * SR) - hop;
-    const e = levels(wav.subarray(a, b - ((b - a) % hop)), hop);
-    let quiet = 0;
-    for (let i = 1; i < e.length; i++) if (e[i] < e[quiet]) quiet = i;
-    cuts.push(a + quiet * hop + Math.floor(hop / 2));
-  }
-  return [...cuts, n];
-}
-
-/** numpy's percentile with linear interpolation. */
-function percentile(x: Float32Array, q: number): number {
-  const s = Float64Array.from(x).sort();
-  const at = (q / 100) * (s.length - 1);
-  const lo = Math.floor(at);
-  const t = at - lo;
-  const [a, b] = [s[lo], s[Math.min(lo + 1, s.length - 1)]];
-  return t >= 0.5 ? b - (b - a) * (1 - t) : a + (b - a) * t;
-}
-
-/** The time (seconds) speech stops in wav between start and end: holdS
- * after the last winS window louder than halfway (in dB) between the
- * recording's quiet and the loudest window from start to end. The quiet
- * is the 10th percentile of the 30 s before end, digital silence left
- * out; the bar is at least 6 dB above it and at most 40 dB under the
- * loudest. */
-export function speechEnd(wav: Float32Array, start: number, end: number, winS = 0.02, holdS = 0.1): number {
-  const hop = Math.trunc(SR * winS);
-  const level = (a: number, b: number) =>
-    levels(wav.subarray(Math.max(0, Math.trunc(a * SR)), Math.max(0, Math.trunc(b * SR))), hop);
-  const e = level(start, end);
-  let top = 0;
-  for (const v of e) top = Math.max(top, v);
-  if (e.length < 2 || !top) return end;
-  // digital silence (padding) is not the room's quiet
-  const ctx = level(end - 30, end).filter((v) => v > 1e-6);
-  const quiet = ctx.length ? percentile(ctx, 10) : 0;
-  const bar = Math.max(top * 0.01, 2 * quiet, Math.sqrt(top * quiet));
-  let loud = -1;
-  for (let i = 0; i < e.length; i++) if (e[i] >= bar) loud = i;
-  // nothing stands out from the quiet: leave the end as it is
-  if (loud < 0) return end;
-  return Math.min(end, round2(start + (loud + 1) * winS + holdS));
-}
-
-/** The model's last syllable runs to the end of the audio: end it where
- * its speech ends. */
-function endAtSpeech(syl: Timed[], wav: Float32Array): Timed[] {
-  if (!syl.length) return syl;
-  const last = syl[syl.length - 1];
-  return [...syl.slice(0, -1), { ...last, end: speechEnd(wav, last.start, last.end) }];
-}
-
 const aborted = (signal?: AbortSignal) => signal?.reason ?? new DOMException("The transcription was cancelled", "AbortError");
 
 /** The model on a device, ready to transcribe. */
@@ -121,13 +44,13 @@ export class Engine {
   ) {}
 
   /** The model from its config.json and safetensors file, on `device`:
-   * WebGPU where there is an adapter, else the CPU, unless given. */
+   * WebGPU where there is a hardware adapter, else the CPU, unless given. */
   static async create(config: Config, file: ArrayBuffer, device?: Device): Promise<Engine> {
     const weights = readWeights(config, file);
     if (device !== "cpu") {
       const gpu = await Gpu.create(weights);
       if (gpu) return new Engine(weights, gpu, "webgpu");
-      if (device === "webgpu") throw new Error("This environment has no WebGPU adapter");
+      if (device === "webgpu") throw new Error("This environment has no hardware WebGPU adapter");
     }
     return new Engine(weights, await Cpu.create(weights), "cpu");
   }
@@ -146,11 +69,17 @@ export class Engine {
       return await this.read(wav, options);
     } catch (e) {
       if (this.dev !== "webgpu" || options.signal?.aborted) throw e;
-      this.dispose();
-      this.backend = await Cpu.create(this.weights);
-      this.dev = "cpu";
+      await this.leaveGpu();
       return this.read(wav, options);
     }
+  }
+
+  /** A live stream (stream.ts): feed() it 16 kHz mono samples as they
+   * come. A WebGPU failure ends it and moves the model to the CPU for
+   * the streams and recordings after it. */
+  stream(options: Pick<TranscribeOptions, "boost" | "boostScore"> = {}): Stream {
+    const bst = this.boost(options);
+    return new Stream(this.backend, this.weights, bst && new Search(bst), () => this.leaveGpu());
   }
 
   /** Frees the device's memory. */
@@ -158,10 +87,24 @@ export class Engine {
     if (this.backend instanceof Gpu) this.backend.destroy();
   }
 
-  private async read(wav: Float32Array, { boost, boostScore = SCORE, onProgress, signal }: TranscribeOptions) {
-    const { chars, nch } = this.weights.config;
+  private async leaveGpu(): Promise<void> {
+    if (this.dev !== "webgpu") return;
+    this.dispose();
+    this.dev = "cpu";
+    this.backend = await Cpu.create(this.weights);
+  }
+
+  /** The boost words of a transcription's options, or null when they
+   * list none. */
+  private boost({ boost, boostScore = SCORE }: TranscribeOptions): Boost | null {
     const listed = boost && (Array.isArray(boost) ? boost.length : Object.keys(boost).length);
-    const bst = listed ? new Boost(boost!, chars, boostScore) : null;
+    return listed ? new Boost(boost!, this.weights.config.chars, boostScore) : null;
+  }
+
+  private async read(wav: Float32Array, options: TranscribeOptions) {
+    const { onProgress, signal } = options;
+    const { chars, nch } = this.weights.config;
+    const bst = this.boost(options);
     const cuts = cutPoints(wav);
     const texts: string[] = [];
     const syl: Timed[] = [];

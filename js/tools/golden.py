@@ -1,6 +1,6 @@
 """Writes the reference the JS package's model tests compare with: for each clip, its samples and the Python
-package's features, frame states, syllable cuts, character logits and transcripts, read with the int8 weights on the
-CPU.
+package's features, frame states, syllable cuts, character logits and transcripts, whole and live, read with the
+int8 weights on the CPU.
 
     python js/tools/golden.py MODEL_DIR CLIPS_DIR OUT_DIR
 
@@ -14,6 +14,13 @@ import poopeyasr
 from poopeyasr import SR, api, cut_points, to_srt, to_vtt
 
 BOOST = ["Paxa Labs", "พาซ่า", "ต้มยำกุ้ง", "ลาบ", "บัวลอย", "ไปหาของ", "coffee", "Wi-Fi", "R2-D2"]
+PIECE = 1600        # a live stream is fed 100 ms at a time
+
+
+def live(stream, wav):
+    """a live stream fed wav PIECE samples at a time -> each feed's text, and finish()'s transcript"""
+    feeds = [stream.feed(wav[i:i + PIECE])["text"] for i in range(0, len(wav), PIECE)]
+    return {"feeds": feeds, "result": stream.finish()}
 
 
 @torch.no_grad()
@@ -28,7 +35,8 @@ def main():
         plain = rec.transcribe(wav)
         took = time.perf_counter() - t0
         r = {"samples": len(wav), "seconds": took, "cuts": cut_points(wav), "transcribe": plain,
-             "boost": rec.transcribe(wav, boost=BOOST), "srt": to_srt(plain), "vtt": to_vtt(plain)}
+             "boost": rec.transcribe(wav, boost=BOOST), "srt": to_srt(plain), "vtt": to_vtt(plain),
+             "live": live(rec.stream(), wav), "live_boost": live(rec.stream(boost=BOOST), wav)}
         if len(wav) <= 30 * SR:
             x, n = m.mel(torch.as_tensor(wav))
             r["frames"] = n

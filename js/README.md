@@ -9,7 +9,9 @@ WebAssembly SIMD where it does not. The audio never leaves the device.
 - Word boost: names and terms you list win where the model heard something close to them
 - Subtitles (SRT, WebVTT) that break between words, never inside one
 - Recordings of any length, in any format the browser can decode, video included
-- The same text and syllable times as the Python package on 16 kHz audio, to the hundredth of a second
+- Live transcription from the microphone, the text final 640 to 1,280 ms after it is spoken
+- The same text and syllable times as the Python package on 16 kHz audio, to the hundredth of a second, read whole
+  or live
 
 ## Install
 
@@ -47,6 +49,32 @@ const result = await model.transcribe(file, {
 
 `model.dispose()` stops the worker and frees the model's memory.
 
+## Live transcription
+
+```js
+const listening = await model.listen({ onResult: (result) => (output.textContent = result.text) });
+// later, from a Stop button
+const result = await listening.stop();
+```
+
+`listen()` asks for the microphone and reads it as a live stream: `onResult` hears the transcript each time its text
+changes, and `stop()` lets the microphone go and resolves to the whole transcript, with word and syllable times. Call
+it from the click that starts it, since browsers start a page's sound only on one. It takes `boost` and `boostScore`
+as `transcribe` does (a boost word may replace what was heard once the stream has heard all of it), `media` for
+another `MediaStream` (a chosen microphone, a tab's sound), and `onError` for a failure that ends the listening: the
+microphone is let go, and `stop()` throws it.
+
+For sound from elsewhere, `model.stream()` takes 16 kHz mono samples as they come:
+
+```js
+const live = model.stream();
+const sofar = await live.feed(samples);   // the transcript made final so far
+const result = await live.finish();      // all of it; live.close() ends it without
+```
+
+A stream holds the last minute of sound and a few seconds of the model's state, however long it runs. The Python
+package's `model.stream()` reads the same way and writes the same text.
+
 ## Word boost
 
 ```js
@@ -78,6 +106,8 @@ Measured in Chromium on an Apple M5 Pro, decoding the file included:
 | 26 s | 133 ms | 1.5 s |
 | 75 s | 355 ms | 3.7 s |
 
+Read live, 100 ms at a time, 44 s of speech takes 1.9 s on WebGPU and 5.4 s on the CPU.
+
 ## Other runtimes
 
 The engine runs without a browser too: in Bun, Node and Deno on the CPU, and on WebGPU in Deno
@@ -90,13 +120,16 @@ import { fetchModel } from "@paxalabs/poopeyasr/fetch";
 const { config, file } = await fetchModel();
 const engine = await Engine.create(config, file);
 const result = await engine.transcribe(samples);   // 16 kHz mono Float32Array
+const live = engine.stream();                      // feed(samples), finish(), close(), as model.stream() gives
 ```
 
 ## Browser support
 
-WebGPU runs in current Chrome, Edge and Safari, and in Firefox on Windows. Every current browser runs the CPU
-path. The worker is started with `new Worker(new URL("./worker.js", import.meta.url), { type: "module" })`, which
-current bundlers follow.
+WebGPU runs in current Chrome, Edge and Safari, and in Firefox on Windows; a software (fallback) adapter is passed
+over for the CPU path, which every current browser runs. The worker is started with
+`new Worker(new URL("./worker.js", import.meta.url), { type: "module" })`, which current bundlers follow. `listen()`
+takes the microphone to 16 kHz in an AudioWorklet loaded from a `blob:` URL, so a Content-Security-Policy needs
+`blob:` in `script-src` for it.
 
 ## License
 

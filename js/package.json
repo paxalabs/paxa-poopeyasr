@@ -1,7 +1,7 @@
 {
   "name": "@paxalabs/poopeyasr",
-  "version": "0.1.0",
-  "description": "Thai and English speech recognition in the browser: Paxa PoopeyASR on WebGPU or WebAssembly, with word and syllable times, word boost and subtitles.",
+  "version": "0.2.0",
+  "description": "Thai and English speech recognition in the browser: Paxa PoopeyASR on WebGPU or WebAssembly, for recordings or live from the microphone, with word and syllable times, word boost and subtitles.",
   "keywords": ["speech-recognition", "asr", "speech-to-text", "thai", "transcription", "subtitles", "webgpu", "webassembly"],
   "homepage": "https://paxalabs.com/models/paxa-poopeyasr",
   "repository": {

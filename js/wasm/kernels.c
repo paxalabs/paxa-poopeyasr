@@ -201,11 +201,12 @@ void norm(const float *x, int M, int N, const float *g, const float *b, float *y
 
 #define QB 64
 
-// Attention over every row: qkv [T][3 d] (q, k, v, each head's dh
-// columns in turn) -> y [T][d]. The scratch holds (dh + QB) x T16 floats,
-// T16 being T rounded up to 16.
+// Attention: qkv [T][3 d] (q, k, v, each head's dh columns in turn) ->
+// y [T - from][d], the queries being rows from on. Query from + r reads
+// the keys from lo[r] on (every key when lo is null). The scratch holds
+// (dh + QB) x T16 floats, T16 being T rounded up to 16.
 EXPORT(attention)
-void attention(const float *qkv, int T, int d, int heads, float *y, float *scratch) {
+void attention(const float *qkv, int T, int d, int heads, int from, const int *lo, float *y, float *scratch) {
   int dh = d / heads, T16 = (T + 15) & ~15;
   float scale = 1.0f / __builtin_sqrtf((float)dh);
   float *kt = scratch, *s = scratch + dh * T16;
@@ -216,18 +217,19 @@ void attention(const float *qkv, int T, int d, int heads, float *y, float *scrat
       for (int j = 0; j < T; j++) row[j] = k[j * 3 * d];
       for (int j = T; j < T16; j++) row[j] = 0;
     }
-    for (int q0 = 0; q0 < T; q0 += QB) {
+    for (int q0 = from; q0 < T; q0 += QB) {
       int m = min(QB, T - q0);
       gemm(m, T, dh, qkv + q0 * 3 * d + h * dh, 3 * d, kt, T16, s, T16, 0);
       for (int r = 0; r < m; r++) {
         float *p = s + r * T16;
-        int j = 0;
+        int j0 = lo ? lo[q0 - from + r] : 0, j;
+        for (j = 0; j < j0; j++) p[j] = 0;
         v vm = splat(-3.0e38f);
-        for (; j + 4 <= T; j += 4) vm = wasm_f32x4_max(vm, wasm_v128_load(p + j));
+        for (j = j0; j + 4 <= T; j += 4) vm = wasm_f32x4_max(vm, wasm_v128_load(p + j));
         float top = hmax(vm);
         for (; j < T; j++) top = p[j] > top ? p[j] : top;
         v vs = splat(0), vt = splat(top), vc = splat(scale);
-        for (j = 0; j + 4 <= T; j += 4) {
+        for (j = j0; j + 4 <= T; j += 4) {
           v e = vexp(mul(sub(wasm_v128_load(p + j), vt), vc));
           wasm_v128_store(p + j, e);
           vs = add(vs, e);
@@ -235,10 +237,10 @@ void attention(const float *qkv, int T, int d, int heads, float *y, float *scrat
         float sum = hsum(vs);
         for (; j < T; j++) sum += p[j] = sexp((p[j] - top) * scale);
         v inv = splat(1.0f / sum);
-        for (j = 0; j + 4 <= T; j += 4) wasm_v128_store(p + j, mul(wasm_v128_load(p + j), inv));
+        for (j = j0; j + 4 <= T; j += 4) wasm_v128_store(p + j, mul(wasm_v128_load(p + j), inv));
         for (; j < T; j++) p[j] *= 1.0f / sum;
       }
-      gemm(m, dh, T, s, T16, qkv + 2 * d + h * dh, 3 * d, y + q0 * d + h * dh, d, 0);
+      gemm(m, dh, T, s, T16, qkv + 2 * d + h * dh, 3 * d, y + (q0 - from) * d + h * dh, d, 0);
     }
   }
 }

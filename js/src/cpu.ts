@@ -2,7 +2,7 @@
 // WebAssembly SIMD, over matrices in the module's memory.
 
 import { KERNELS } from "./kernels.ts";
-import type { Backend, Matrix, Span } from "./net.ts";
+import type { Backend, Matrix, Part, Span } from "./net.ts";
 import type { Conv1d, Conv2d, Linear, Norm, Weights } from "./weights.ts";
 
 export interface CpuMatrix extends Matrix {
@@ -184,12 +184,26 @@ export class Cpu implements Backend<CpuMatrix> {
     return y;
   }
 
-  attention(qkv: CpuMatrix, heads: number): CpuMatrix {
+  attention(qkv: CpuMatrix, heads: number, from = 0, lo?: Int32Array): CpuMatrix {
     const t = qkv.rows;
     const d = qkv.cols / 3;
-    const y = this.output(t, d);
+    const y = this.output(t - from, d);
     const t16 = Math.ceil(t / 16) * 16;
-    this.scratch((d / heads + 64) * t16 * 4, (s) => this.k.attention(qkv.ptr, t, d, heads, y.ptr, s));
+    const at = lo ? this.alloc(lo.byteLength) : 0;
+    if (lo) new Int32Array(this.memory.buffer, at, lo.length).set(lo);
+    this.scratch((d / heads + 64) * t16 * 4, (s) => this.k.attention(qkv.ptr, t, d, heads, from, at, y.ptr, s));
+    if (lo) this.release(at, lo.byteLength);
+    return y;
+  }
+
+  join(parts: Part<CpuMatrix>[]): CpuMatrix {
+    const y = this.output(parts.reduce((n, [, r0, r1]) => n + r1 - r0, 0), parts[0][0].cols);
+    const to = this.view(y);
+    let at = 0;
+    for (const [x, r0, r1] of parts) {
+      to.set(this.view(x).subarray(r0 * x.cols, r1 * x.cols), at);
+      at += (r1 - r0) * x.cols;
+    }
     return y;
   }
 
