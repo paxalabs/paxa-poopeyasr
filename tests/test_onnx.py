@@ -49,17 +49,43 @@ def _int8(sd, net):
     return out
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory):
-    """a small model with random weights (fp32 and int8 files), its cut set to end a syllable every few frames"""
+# Random weights make near ties: two characters within a hair of each other, a cut logit next to 0. The float noise
+# between onnxruntime and torch (about 1e-6 here, the order of the summations) can flip such a decision on one CPU
+# and not on another. So a character tie within the logits' tolerance is broken as onnxruntime broke it, and the
+# random model's seed is one whose cut logits all stay at least MARGIN (far above that noise) from 0, whole and as a
+# stream.
+MARGIN = 1e-4
+SEED = 6
+
+
+def _cut_margin(m, clips):
+    """the smallest |cut logit| torch computes on the clips, whole and as a stream"""
+    seen, real = [], m.net.cut.forward
+    m.net.cut.forward = lambda p: seen.append(real(p)) or seen[-1]
+    try:
+        for wav in clips:
+            for a, b in zip(api.cut_points(wav), api.cut_points(wav)[1:]):
+                m.transcribe(wav[a:b])
+            s = m.stream()
+            for i in range(0, len(wav), 1600):
+                s.feed(wav[i:i + 1600])
+            s.finish()
+            m.transcribe(wav, stream=True)
+    finally:
+        del m.net.cut.forward
+    return min(float(o.abs().min()) for o in seen if o.numel())
+
+
+def _tiny(path, seed):
+    """a small model with random weights (fp32 and int8 files), its cut set to end a syllable every few frames, and
+    its clips"""
     from safetensors.torch import save_file
-    path = tmp_path_factory.mktemp("tiny")
     t = np.arange(6 * SR) / SR
     wav = (np.random.default_rng(3).normal(0, 0.1, len(t)) * (0.2 + (np.sin(2 * np.pi * 3 * t) > 0))).astype(np.float32)
     chars = ["<blank>", "<unk>", " ", "'"] + list("aekntกขคงนมยาิีเแ่้")
     cfg = {"df": 16, "lf": 2, "hf": 4, "db": 32, "lb": 2, "hb": 8, "dc": 16, "lc": 2, "hc": 4, "nq": 4, "up": 6,
            "upmax": 12, "nch": len(chars) - 1, "cut": {"hidden": [24, 12]}, "chunk_ms": 320, "chars": chars}
-    torch.manual_seed(0)
+    torch.manual_seed(seed)
     net = Net(cfg).eval()
     with torch.no_grad():
         net.rep.normal_()
@@ -72,44 +98,102 @@ def tiny(tmp_path_factory):
     save_file(sd, str(path / "model.safetensors"))
     save_file(_int8(sd, net), str(path / "model.int8.safetensors"))
     (path / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+    rng = np.random.default_rng(5)                                               # 35 s with a pause: two pieces
+    long = np.concatenate([wav] * 6)[:35 * SR] + rng.normal(0, 0.01, 35 * SR).astype(np.float32)
+    long[20 * SR:int(20.5 * SR)] = 0
+    return [wav, wav[:int(0.7 * SR)], wav[:250], long.astype(np.float32)]
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    path = tmp_path_factory.mktemp("tiny")
+    clips = _tiny(path, SEED)
     for w in ("fp32", "int8"):
+        margin = _cut_margin(poopeyasr.load(str(path), weights=w, device="cpu").model, clips)
+        assert margin >= MARGIN, "a cut logit of %s is %.1e from 0: pick another SEED" % (w, margin)
         onnx_export.export(path, path / "onnx", w)
-    rng = np.random.default_rng(5)                                               # 70 s with two pauses: three pieces
-    long = np.concatenate([wav] * 12)[:70 * SR] + rng.normal(0, 0.01, 70 * SR).astype(np.float32)
-    long[25 * SR:int(25.5 * SR)] = 0
-    long[50 * SR:int(50.5 * SR)] = 0
-    return path, [wav, wav[:int(0.7 * SR)], wav[:250], long.astype(np.float32)]
+    return path, clips
+
+
+def _as_onnx(t, o, tol):
+    """torch's logits t [P, C] beside onnxruntime's o: within tol, the same best character but where torch's best two
+    are within tol, and there t is given onnxruntime's pick"""
+    assert t.shape == o.shape and float(np.abs(t - o).max()) < tol
+    t = t.copy()
+    top = np.sort(t, -1)
+    near = top[:, -1] - top[:, -2] < tol
+    assert np.array_equal(t.argmax(-1)[~near], o.argmax(-1)[~near])
+    t[near, o.argmax(-1)[near]] = top[near, -1] + tol
+    return t
+
+
+class _Net:
+    """a stream's network whose readings give onnxruntime's picks at near ties (the runner's readings, in order)"""
+
+    def __init__(self, net, readings, tol):
+        self._net, self.readings, self.tol = net, readings, tol
+
+    def __getattr__(self, k):
+        return getattr(self._net, k)
+
+    def read(self, h, seg, n):
+        logits, slot = self._net.read(h, seg, n)
+        o, oslot = self.readings.pop(0)
+        assert np.array_equal(slot.cpu().numpy(), oslot)
+        return torch.from_numpy(_as_onnx(logits.float().numpy(), o, self.tol)), slot
+
+
+def _stream(m, run, wav, step, tol):
+    """the runner's stream and the package's on wav fed `step` samples at a time (all at once for None)"""
+    readings, reader = [], run.reader
+
+    class Tap:
+        def run(self, out, feed):
+            r = reader.run(out, feed)
+            readings.append((r[0], r[1]))
+            return r
+
+    run.reader = Tap()
+    try:
+        s = run.stream()
+        for i in range(0, len(wav), step or max(len(wav), 1)):
+            s.feed(wav[i:i + (step or len(wav))])
+        got = s.finish()
+    finally:
+        run.reader = reader
+    t = m.stream()
+    t.net = _Net(m.net, readings, tol)
+    for i in range(0, len(wav), step or max(len(wav), 1)):
+        t.feed(wav[i:i + (step or len(wav))])
+    assert got == t.finish() and not readings
 
 
 def _check(model_dir, onnx_dir, weights, clips, tol):
-    """the runner on the graphs vs the package on the weights file: text and syllables, whole and stream, and the
-    logits and syllables of each piece"""
-    rec = poopeyasr.load(str(model_dir), weights=weights, device="cpu")
-    m = rec.model
+    """the runner on the graphs vs the package on the weights file: each piece's logits, syllables and text, the text
+    of a whole recording, and the live stream fed in 100 ms pieces and all at once"""
+    m = poopeyasr.load(str(model_dir), weights=weights, device="cpu").model
     run = ox.Recognizer(str(onnx_dir), int8=weights == "int8")
-    worst = 0.0
     for wav in clips:
+        texts = []
         for a, b in zip(api.cut_points(wav), api.cut_points(wav)[1:]):
             piece = wav[a:b]
-            r = m.transcribe(piece)
-            assert run.read(piece) == r
             p = api._places(m, piece)
             if p is None:
-                continue
-            x = ox.features(piece)
-            logits, slots, ends = run.whole.run(None, {"features": x})
-            assert slots.tolist() == p[1]
-            olen, k = (len(x) - 1) // 2 + 1, len(ends)
-            assert [(int(ends[j - 1]) + 1 if j else 0, int(ends[j]) + 1 if j < k - 1 else olen) for j in range(k)] == p[2]
-            worst = max(worst, float(np.abs(logits - p[0].float().numpy()).max()))
-        assert run.transcribe(wav)["text"] == rec.transcribe(wav)["text"]
-        assert run.transcribe(wav, stream=True) == m.transcribe(wav, stream=True)
-        s = run.stream()
-        for i in range(0, len(wav), 1600):                                       # 100 ms pieces
-            s.feed(wav[i:i + 1600])
-        assert s.finish() == m.transcribe(wav, stream=True)
-    assert worst < tol, worst
-    return worst
+                want = {"text": "", "syllables": []}
+            else:
+                x = ox.features(piece)
+                logits, slots, ends = run.whole.run(None, {"features": x})
+                assert slots.tolist() == p[1]
+                olen, k = (len(x) - 1) // 2 + 1, len(ends)
+                assert [(int(ends[j - 1]) + 1 if j else 0, int(ends[j]) + 1 if j < k - 1 else olen)
+                        for j in range(k)] == p[2]
+                want = m.text(_as_onnx(p[0].float().numpy(), logits, tol).argmax(-1).tolist(), p[1], p[2])
+            assert run.read(piece) == want
+            if want["text"]:
+                texts.append(want["text"].strip())
+        assert run.transcribe(wav)["text"] == " ".join(texts)                    # as the package's transcribe joins
+        for step in (1600, None):
+            _stream(m, run, wav, step, tol)
 
 
 @pytest.mark.parametrize("weights", ["fp32", "int8"])
@@ -118,6 +202,15 @@ def test_runner_reads_as_the_package(tiny, weights):
     r = poopeyasr.load(str(path), weights=weights, device="cpu").model.transcribe(clips[0])
     assert len(r["syllables"]) > 20
     _check(path, path / "onnx", weights, clips, 1e-4)
+
+
+def test_the_package_joins_pieces_as_the_check_does(tiny):
+    path, clips = tiny
+    rec = poopeyasr.load(str(path), device="cpu")
+    wav = clips[-1]
+    pieces = [rec.model.transcribe(wav[a:b])["text"] for a, b in zip(api.cut_points(wav), api.cut_points(wav)[1:])]
+    assert len(pieces) == 2
+    assert rec.transcribe(wav)["text"] == " ".join(t.strip() for t in pieces if t)
 
 
 @pytest.mark.parametrize("weights", ["fp32", "int8"])
