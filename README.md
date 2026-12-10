@@ -85,6 +85,19 @@ print(result["words"])
 
 [`examples/microphone.py`](https://github.com/paxalabs/paxa-poopeyasr/blob/main/examples/microphone.py) transcribes your microphone live (`pip install sounddevice`).
 
+## In the browser
+
+[`@paxalabs/poopeyasr`](https://github.com/paxalabs/paxa-poopeyasr/tree/main/js) runs the model in a web page, on
+WebGPU or on the CPU in WebAssembly, so the audio never leaves the device. It gives the same text and syllable times
+as this package.
+
+```js
+import { load } from "@paxalabs/poopeyasr";
+
+const model = await load();
+const result = await model.transcribe(file);
+```
+
 ## License
 
 The code is Apache 2.0. The weights, on Hugging Face, are CC BY-SA 4.0.
@@ -112,7 +125,9 @@ The code is Apache 2.0. The weights, on Hugging Face, are CC BY-SA 4.0.
 Paxa PoopeyASR เป็นโมเดลแปลงเสียงพูดเป็นข้อความ (ASR / Speech-to-Text) แบบโอเพนซอร์สสำหรับภาษาไทยและภาษาอังกฤษ
 ขนาด 50.5 ล้านพารามิเตอร์ จาก [Paxa Labs](https://paxalabs.com) ถอดเสียงภาษาไทย ภาษาอังกฤษ ภาษาไทยที่มีคำอังกฤษปน
 และภาษาอีสาน พร้อมเวลาของทุกคำและทุกพยางค์ ระบุคำที่ต้องการให้จำได้แม่นขึ้น (word boost) เช่นชื่อคนหรือศัพท์เฉพาะ
-ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU
+ทำซับไตเติล (.srt) และถอดเสียงสดได้บน CPU โดยไม่ต้องใช้ GPU และใช้ในเว็บเบราว์เซอร์ได้ด้วยแพ็กเกจ
+[`@paxalabs/poopeyasr`](https://github.com/paxalabs/paxa-poopeyasr/tree/main/js) ซึ่งถอดเสียงบนเครื่องของผู้ใช้เอง
+ไฟล์เสียงไม่ถูกส่งออกไปไหน
 
 ```bash
 pip install paxa-poopeyasr
