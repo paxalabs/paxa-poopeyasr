@@ -1,0 +1,45 @@
+{
+  "name": "@paxalabs/poopeyasr",
+  "version": "0.1.0",
+  "description": "Thai and English speech recognition in the browser: Paxa PoopeyASR on WebGPU or WebAssembly, with word and syllable times, word boost and subtitles.",
+  "keywords": ["speech-recognition", "asr", "speech-to-text", "thai", "transcription", "subtitles", "webgpu", "webassembly"],
+  "homepage": "https://paxalabs.com/models/paxa-poopeyasr",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/paxalabs/paxa-poopeyasr.git",
+    "directory": "js"
+  },
+  "license": "Apache-2.0",
+  "author": "Paxa Labs (https://paxalabs.com)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./engine": {
+      "types": "./dist/engine.d.ts",
+      "default": "./dist/engine.js"
+    },
+    "./fetch": {
+      "types": "./dist/fetch.d.ts",
+      "default": "./dist/fetch.js"
+    }
+  },
+  "files": ["dist", "LICENSE", "NOTICE"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "cp ../LICENSE LICENSE && npm run build",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@webgpu/types": "0.1.74",
+    "typescript": "7.0.2"
+  }
+}

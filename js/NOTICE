@@ -1,0 +1,16 @@
+Paxa PoopeyASR by Paxa Labs
+Copyright 2026 Paxa Labs (https://paxalabs.com)
+https://github.com/paxalabs/paxa-poopeyasr
+
+This package's code is licensed under the Apache License, Version 2.0 (LICENSE).
+
+The model weights are not in this package. load() downloads them from
+https://weights.paxalabs.com/paxa-poopeyasr-50m/, a copy of
+https://huggingface.co/paxalabs/paxa-poopeyasr-50m, under Creative Commons
+Attribution-ShareAlike 4.0 International.
+
+Please credit "Paxa PoopeyASR by Paxa Labs" with a link to the model page
+(https://paxalabs.com/models/paxa-poopeyasr) when you use the model: the
+package exports the credit as ATTRIBUTION. If you share the weights or a model
+made from them (fine-tuned, distilled, quantized, merged, converted), you must
+credit them the same way, state your changes, and keep CC BY-SA 4.0.

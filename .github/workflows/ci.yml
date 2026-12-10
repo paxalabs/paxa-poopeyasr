@@ -29,6 +29,21 @@ jobs:
       # The model test skips itself: it needs the weights (POOPEYASR_TEST_MODEL).
       - run: .venv/bin/python -m pytest
 
+  js:
+    name: JavaScript package
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # The model tests skip themselves: they need the weights and the golden folder.
+      - run: bun test
+      - run: bun run build
+
   package:
     name: Package
     runs-on: ubuntu-latest
