@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://huggingface.co/paxalabs/paxa-poopeyasr-50m"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Model-paxa--poopeyasr--50m-yellow" alt="Model on Hugging Face"></a>
   <a href="https://arxiv.org/abs/2612.05198"><img src="https://img.shields.io/badge/arXiv-2612.05198-b31b1b" alt="arXiv"></a>
+  <a href="https://www.npmjs.com/package/@paxalabs/poopeyasr"><img src="https://img.shields.io/badge/npm-%40paxalabs%2Fpoopeyasr-cb3837" alt="JavaScript package on npm"></a>
   <a href="https://github.com/paxalabs/paxa-poopeyasr/blob/main/LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-blue" alt="Code licence"></a>
 </p>
 
@@ -27,15 +28,19 @@ character error rate of the open models (13.33%), at 161 times real time on 8 CP
 - Live streaming, the text final 640 to 1,280 ms after it is spoken
 - Recordings of any length, in any format ffmpeg reads
 - Runs on a CPU; the int8 weights are a 57 MB download
+- Runs in a web page too, on WebGPU or WebAssembly, with the JavaScript package
+  [`@paxalabs/poopeyasr`](https://github.com/paxalabs/paxa-poopeyasr/tree/main/js)
 
 ## Install
 
 ```bash
-pip install paxa-poopeyasr
+pip install paxa-poopeyasr          # Python
+npm install @paxalabs/poopeyasr     # JavaScript: browsers, Node.js, Bun, Deno
 ```
 
 The weights are on [Hugging Face](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) behind a short form: accept
 the terms there, then run `hf auth login`. Reading M4A or video files needs [ffmpeg](https://ffmpeg.org).
+For JavaScript, see [In the browser](#in-the-browser).
 
 ## Use
 
