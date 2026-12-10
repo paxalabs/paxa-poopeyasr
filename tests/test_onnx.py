@@ -4,7 +4,7 @@ On a small model with random weights, fp32 and int8, every run: the graphs hold 
 nothing else, and the runner gives the package's text, syllables and logits, whole and as a live stream. With the
 real weights (POOPEYASR_TEST_MODEL, a folder with config.json and model.safetensors and/or model.int8.safetensors)
 the same on POOPEYASR_TEST_CLIPS (a folder of 16 kHz mono float32 .f32 clips, as js/tools/golden.py takes them)."""
-import json, os, pathlib, sys
+import hashlib, json, os, pathlib, sys
 import numpy as np
 import pytest
 import torch
@@ -22,6 +22,15 @@ from poopeyasr.infer import Mel, Net                                            
 
 MODEL = os.environ.get("POOPEYASR_TEST_MODEL")
 CLIPS = os.environ.get("POOPEYASR_TEST_CLIPS")
+# the release's weights files, and the graphs this export writes from them, as they are on Hugging Face (onnx/)
+RELEASE = {"model.safetensors": "a972f734bbb1177f7cd87cc9d72352d0f4b62bf7a6112edb23f46e0057d62786",
+           "model.int8.safetensors": "7eab7579fcf01491119c088eccef7d009095bb6ff877d77f99d11ffaafef001a"}
+PUBLISHED = {"model.onnx": "6b11cc46700bfa5ffa13d3afaeb25165b2892e9097bf6064915a80779c53bd2d",
+             "stream.onnx": "fa4b27b14a456b1774638fe10d197c39e184bfb20da9c5ff15d642c3ecab9bb4",
+             "read.onnx": "1d7173dd42e87ddba5f12486057235a474a88bfbf16d7a087c6e7d84f1c62354",
+             "model.int8.onnx": "b96698a4e746162191e1b9b6fb4d9a2d1e8873f80b7129e72dadd8fdba0df02a",
+             "stream.int8.onnx": "588181a6914a7c1aac802a1068f00d8db150c0959edb38fbfe15b0f4019ec35a",
+             "read.int8.onnx": "5f7baa8dbaf9a244bd5afb676e9f6ab7a611c6b64c19e959ea6e6751eb94708b"}
 
 
 def _int8(sd, net):
@@ -144,7 +153,10 @@ def test_real_weights(tmp_path):
     clips = [np.fromfile(f, "<f4") for f in sorted(pathlib.Path(CLIPS).glob("*.f32"))] if CLIPS else []
     rng = np.random.default_rng(1)
     clips += [rng.normal(0, 0.05, 5 * SR).astype(np.float32)]
+    sha = lambda p: hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
     for w, name in onnx_export.FILES.items():
         if (pathlib.Path(MODEL) / name).exists():
-            onnx_export.export(MODEL, tmp_path, w)
+            out = onnx_export.export(MODEL, tmp_path, w)
+            if sha(pathlib.Path(MODEL) / name) == RELEASE[name]:                  # the release: the published graphs
+                assert {f: sha(p) for f, p in out.items()} == {f: PUBLISHED[f] for f in out}
             _check(MODEL, tmp_path, w, clips, 2e-3)

@@ -9,12 +9,19 @@ from poopeyasr.boost import Boost, Search
 HERE = pathlib.Path(__file__).resolve().parent
 # the inference code is the file released beside the weights, byte for byte
 RELEASED_INFER_SHA256 = "44ee9b118e41c2df7b8118d5500d24af3b0a4688d5e7ce9a36e8896915be6c5f"
+# the ONNX runner is the file released beside the graphs (onnx/onnx_transcribe.py), byte for byte
+RELEASED_ONNX_RUNNER_SHA256 = "e237b1e5994e922b3d169d0e387bf6cf263b06fd6b5bbdf9b1aae662475394c5"
 MODEL = os.environ.get("POOPEYASR_TEST_MODEL")              # a local model folder; the model tests skip without it
 
 
 def test_infer_is_the_released_file():
     data = (HERE.parent / "src" / "poopeyasr" / "infer.py").read_bytes()
     assert hashlib.sha256(data).hexdigest() == RELEASED_INFER_SHA256
+
+
+def test_onnx_runner_is_the_released_file():
+    data = (HERE.parent / "examples" / "onnx_transcribe.py").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == RELEASED_ONNX_RUNNER_SHA256
 
 
 def test_cuts_land_in_pauses_and_respect_the_limit():
